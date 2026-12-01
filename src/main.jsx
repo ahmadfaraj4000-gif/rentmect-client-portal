@@ -4825,6 +4825,22 @@ function AgreementModal({
   const displayedAgreement = alreadySigned ? currentRental.agreement_snapshot : agreementText;
   const ready = agreementChecked && signatureName.trim() && signatureImageData;
 
+  const [previousSignature, setPreviousSignature] = useState(null);
+  useEffect(() => {
+    let active = true;
+    setPreviousSignature(null);
+    if (alreadySigned || !currentRental?.id || !currentRental.user_id) return;
+    supabase.from('rental_signatures').select('signature_name,signature_data,agreement_snapshot')
+      .eq('rental_id', currentRental.id).eq('user_id', currentRental.user_id)
+      .order('signed_at', { ascending: false }).limit(1).maybeSingle().then(({ data }) => {
+        if (!active || !data?.signature_name) return;
+        const image = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(data.signature_data)
+          ? data.signature_data : extractSignatureImage(data.agreement_snapshot);
+        if (image) setPreviousSignature({ rentalId: currentRental.id, name: data.signature_name, image });
+      }).catch(() => {});
+    return () => { active = false; };
+  }, [alreadySigned, currentRental?.id, currentRental?.user_id]);
+
   function jumpToSignature() {
     signBoxRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
     acknowledgmentRef.current?.focus({ preventScroll: true });
@@ -4892,6 +4908,12 @@ function AgreementModal({
             setSignatureImageData('');
             setValidationError('');
           }} /></label>
+          {previousSignature && previousSignature.rentalId === currentRental?.id &&
+            <button type="button" className="secondary-btn" disabled={!agreementChecked} onClick={() => {
+              setSignatureName(previousSignature.name);
+              setSignatureImageData(previousSignature.image);
+              setValidationError('');
+            }}>Use my previous signature for this agreement</button>}
           <button className="secondary-btn signature-type-button" type="button" onClick={useTypedSignature}>Use my typed signature</button>
           <p className="signature-help">Or draw below with your finger, mouse, or pen.</p>
           <SignaturePad value={signatureImageData} disabled={agreementSaving} onChange={(value) => { setSignatureImageData(value); setValidationError(''); }} />
@@ -4901,7 +4923,7 @@ function AgreementModal({
         </p>
         {(validationError || agreementError) && <p className="agreement-signing-error" role="alert">{validationError || agreementError}</p>}
       </div>}
-      {alreadySigned && <p className="agreement-review-status complete">This is the exact signed agreement stored with your rental.</p>}
+      {alreadySigned && <p className="agreement-review-status complete">{displayedAgreement.startsWith('APPROVED EXTENSION ADDENDUM') ? 'The approved return appears in the extension addendum. The signature date is the original signing date.' : 'This is the exact signed agreement stored with your rental.'}</p>}
       <div className="button-row end-row agreement-sign-actions">
         {!alreadySigned && <button className="primary-btn" type="button" onClick={submit} disabled={agreementSaving}><FileSignature size={17} />{agreementSaving ? 'Saving signed agreement…' : '3. Agree, sign & continue'}</button>}
         {alreadySigned && <button className="secondary-btn" type="button" onClick={() => downloadAgreement(currentRental)}>Download Agreement</button>}
