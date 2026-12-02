@@ -259,8 +259,8 @@ function App() {
   const [wizardOpen, setWizardOpen] = useState(false);
   const [wizardStep, setWizardStep] = useState(0);
   const [wizardReminder, setWizardReminder] = useState(null);
-  const [phoneVerified, setPhoneVerified] = useState(false);
-  const contactStepCompleted = Boolean(profile?.id && phoneVerified);
+  const [savedPhoneVerified, setPhoneVerified] = useState(false);
+
   const [phoneCode, setPhoneCode] = useState('');
   const [sendingCode, setSendingCode] = useState(false);
   const [verifyingCode, setVerifyingCode] = useState(false);
@@ -701,6 +701,10 @@ function App() {
 
     return prioritizedRental;
   }, [rentals, adminBookingRentalId, checkoutIntent, reservationForm.vehicleId, reservationForm.pickupDate, reservationForm.returnDate, reservationForm.pickupTime, reservationForm.returnTime]);
+
+  const staffConfirmedApplies = currentRental?.booking_source === 'admin_manual';
+  const phoneVerified = savedPhoneVerified && (profile?.phone_verification_method !== 'admin_in_person' || staffConfirmedApplies);
+  const contactStepCompleted = Boolean(profile?.id && phoneVerified);
 
   useEffect(() => {
     if (!session?.user?.id || !portalDataReady || !currentRental?.id || agreementLinkHandledRef.current) return;
@@ -1840,7 +1844,7 @@ function loadSavedBookingFromWebsite() {
         notify('Your phone number could not be saved. Check it and try again.');
         return;
       }
-      if (savedProfile.phone_verified) {
+      if (savedProfile.phone_verified && (savedProfile.phone_verification_method !== 'admin_in_person' || staffConfirmedApplies)) {
         setPhoneVerified(true);
         notify('This phone number is already verified.', 'success');
         return;
