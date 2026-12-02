@@ -4895,7 +4895,7 @@ function AgreementModal({
         <div className="agreement-quick-actions"><button className="secondary-btn agreement-jump-button" type="button" onClick={jumpToSignature}>Go to signing steps <ArrowDown size={17} /></button></div>
       </>}
       <div ref={scrollRef} className="agreement-scroll-box" tabIndex="0" aria-label="Complete rental agreement">
-        <div dangerouslySetInnerHTML={{__html: agreementMarkup(displayedAgreement, alreadySigned ? currentRental?.agreement_signed_at : null)}}/>
+        {alreadySigned && currentRental.agreement_version?.startsWith('paper:') ? <p>Signed on paper. Download the scanned agreement below.</p> : <div dangerouslySetInnerHTML={{__html: agreementMarkup(displayedAgreement, alreadySigned ? currentRental?.agreement_signed_at : null)}}/>}
       </div>
       {!alreadySigned && <div ref={signBoxRef} className="agreement-sign-box">
         <fieldset disabled={agreementSaving} className="agreement-sign-fields">
@@ -4923,7 +4923,7 @@ function AgreementModal({
         </p>
         {(validationError || agreementError) && <p className="agreement-signing-error" role="alert">{validationError || agreementError}</p>}
       </div>}
-      {alreadySigned && <p className="agreement-review-status complete">{displayedAgreement.startsWith('APPROVED EXTENSION ADDENDUM') ? 'The approved return appears in the extension addendum. The signature date is the original signing date.' : 'This is the exact signed agreement stored with your rental.'}</p>}
+      {alreadySigned && !currentRental.agreement_version?.startsWith('paper:') && <p className="agreement-review-status complete">{displayedAgreement.startsWith('APPROVED EXTENSION ADDENDUM') ? 'The approved return appears in the extension addendum. The signature date is the original signing date.' : 'This is the exact signed agreement stored with your rental.'}</p>}
       <div className="button-row end-row agreement-sign-actions">
         {!alreadySigned && <button className="primary-btn" type="button" onClick={submit} disabled={agreementSaving}><FileSignature size={17} />{agreementSaving ? 'Saving signed agreement…' : '3. Agree, sign & continue'}</button>}
         {alreadySigned && <button className="secondary-btn" type="button" onClick={() => downloadAgreement(currentRental)}>Download Agreement</button>}
@@ -7135,7 +7135,20 @@ function extractSignatureImage(snapshot = '') {
   return match?.[1] || '';
 }
 
-function downloadAgreement(rental) {
+async function downloadAgreement(rental) {
+  if (rental?.agreement_version?.startsWith('paper:')) {
+    try {
+      const { data: doc, error } = await supabase.from('rental_documents').select('file_path')
+        .eq('id', rental.agreement_version.slice(6)).eq('rental_id', rental.id).eq('document_type','agreement').single();
+      if (error) throw error;
+      const result = await supabase.storage.from('rental-documents').createSignedUrl(doc.file_path, 60, { download: true });
+      if (result.error) throw result.error;
+      const link = document.createElement('a');
+      link.href = result.data.signedUrl;
+      link.click();
+    } catch { window.alert('The signed scan could not be downloaded. Please try again.'); }
+    return;
+  }
   if (!rental?.agreement_snapshot) return;
   const { html, filename } = agreementCopy(rental);
   const blob = new Blob([html], { type: 'text/html' });
