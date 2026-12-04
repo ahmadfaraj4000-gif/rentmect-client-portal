@@ -34,7 +34,7 @@ import {
 import { supabase } from './supabaseClient';
 import { withRequestDeadline, withReadRetry } from './requestDeadline';
 import BookingPreviewFleet from './BookingPreviewFleet';
-import BirthdayInput from './BirthdayInput';
+import BirthdayInput, { readableBirthday } from './BirthdayInput';
 import FLEET_GALLERY_IMAGES from './fleetGalleryImages';
 import { accountStatementIds, isTripInProgress } from './accountBilling.js';
 import BalanceStatement from './BalanceStatement.jsx';
@@ -1963,6 +1963,10 @@ function loadSavedBookingFromWebsite() {
       notify('Your corrected identity details are saved. Your email and phone remain verified.', 'success');
       return;
     }
+    if (!options.phoneJustVerified) {
+      const savedProfile = await saveProfileDetails(false);
+      if (!savedProfile) return;
+    }
     const rental = currentRental || (await createReservationIfNeeded());
     if (!rental?.id) return;
     setPreviewCheckoutSection('identity');
@@ -2868,9 +2872,9 @@ function loadSavedBookingFromWebsite() {
     return callStripeIdentity('create_identity_verification', true);
   }
 
-  function correctLegalNameBeforeIdentity() {
+  function editDetailsBeforeIdentity(target) {
     setIdentityNameConfirmationOpen(false);
-    setIdentityCorrectionTarget('full_name');
+    setIdentityCorrectionTarget(target);
     if (bookingPreviewCheckoutMode) {
       setPreviewCheckoutSection('contact');
       return;
@@ -3408,6 +3412,7 @@ function loadSavedBookingFromWebsite() {
           setActiveSection={setPreviewCheckoutSection}
           reservationForm={reservationForm}
           estimate={estimate}
+          identityProfile={profile}
           profileForm={profileForm}
           setProfileForm={setProfileForm}
           birthDateConfirmed={birthDateConfirmed}
@@ -3476,9 +3481,10 @@ function loadSavedBookingFromWebsite() {
           adminBookingHandoff={adminBookingHandoff}
         />
         {identityNameConfirmationOpen && <IdentityNameConfirmationModal
-          fullName={profileForm.full_name}
+          fullName={profile?.full_name}
+          birthday={profile?.date_of_birth}
           onCancel={() => setIdentityNameConfirmationOpen(false)}
-          onCorrect={correctLegalNameBeforeIdentity}
+          onCorrect={editDetailsBeforeIdentity}
           onConfirm={confirmIdentityVerification}
         />}
         {agreementModalOpen && (
@@ -4023,9 +4029,10 @@ function loadSavedBookingFromWebsite() {
       </main>
 
       {identityNameConfirmationOpen && <IdentityNameConfirmationModal
-        fullName={profileForm.full_name}
+        fullName={profile?.full_name}
+        birthday={profile?.date_of_birth}
         onCancel={() => setIdentityNameConfirmationOpen(false)}
-        onCorrect={correctLegalNameBeforeIdentity}
+        onCorrect={editDetailsBeforeIdentity}
         onConfirm={confirmIdentityVerification}
       />}
 
@@ -5672,6 +5679,7 @@ function PreviewCheckout({
   setActiveSection,
   reservationForm,
   estimate,
+  identityProfile,
   profileForm,
   setProfileForm,
   birthDateConfirmed,
@@ -5887,7 +5895,8 @@ function PreviewCheckout({
               errorCode={identityErrorCode}
               verified={identityVerified}
               saving={identitySaving}
-              legalName={profileForm.full_name}
+              legalName={identityProfile?.full_name}
+              birthday={identityProfile?.date_of_birth}
               onStart={startIdentityVerification}
               onRefresh={() => refreshIdentityVerification(true)}
               onEditProfile={(target) => {
@@ -6433,7 +6442,16 @@ function identityCorrectionGuidance(errorCode) {
   return null;
 }
 
-function IdentityNameConfirmationModal({ fullName, onCancel, onCorrect, onConfirm }) {
+function IdentityDetailsReview({ legalName, birthday, onEdit, disabled }) {
+  return <div className="identity-details-review">
+    <div><span>Name on your government ID</span><strong>{legalName || 'Enter your legal name'}</strong>
+      <button type="button" className="link-btn" disabled={disabled} onClick={() => onEdit('full_name')}>Edit legal name</button></div>
+    <div><span>Date of birth on your government ID</span><strong>{readableBirthday(birthday) || 'Enter your date of birth'}</strong>
+      <button type="button" className="link-btn" disabled={disabled} onClick={() => onEdit('date_of_birth')}>Edit date of birth</button></div>
+  </div>;
+}
+
+function IdentityNameConfirmationModal({ fullName, birthday, onCancel, onCorrect, onConfirm }) {
   const dialogRef = useDialogFocus(onCancel);
   const [confirmed, setConfirmed] = useState(false);
   const [continuing, setContinuing] = useState(false);
@@ -6447,26 +6465,25 @@ function IdentityNameConfirmationModal({ fullName, onCancel, onCorrect, onConfir
   return <div className="modal-backdrop identity-name-confirmation-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onCancel()}>
     <section ref={dialogRef} className="identity-name-confirmation-modal" role="dialog" aria-modal="true" aria-labelledby="identity-name-confirmation-title">
       <header className="identity-name-confirmation-header">
-        <div><p className="eyebrow">Before Stripe Identity</p><h2 id="identity-name-confirmation-title">Make sure your legal name matches your ID</h2></div>
+        <div><p className="eyebrow">Before Stripe Identity</p><h2 id="identity-name-confirmation-title">Check your name and birthday against your ID</h2></div>
         <button type="button" className="wizard-close" onClick={onCancel} aria-label="Close"><X size={20}/></button>
       </header>
       <div className="identity-name-confirmation-body">
         <div className="identity-name-critical-note"><AlertTriangle size={24}/><div><strong>Middle name or initial matters.</strong><span>If your government ID shows a middle name or middle initial, enter it immediately after your legal first name. Missing or mismatched name details can prevent Stripe from verifying you.</span></div></div>
-        <div className="identity-name-saved-value"><span>Legal name currently saved</span><strong>{fullName?.trim() || 'No legal name saved'}</strong><small>This must match the government ID you will show Stripe, including spelling and name order.</small></div>
+        <IdentityDetailsReview legalName={fullName} birthday={birthday} onEdit={onCorrect} disabled={continuing} />
         <label className="identity-name-confirm-checkbox">
           <input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)}/>
-          <span><strong>I checked my government ID.</strong> My saved legal name includes the middle name or initial shown on my ID.</span>
+          <span><strong>I checked my government ID.</strong> My saved name and birthday match my ID, including any middle name or initial.</span>
         </label>
       </div>
       <footer className="identity-name-confirmation-actions">
-        <button type="button" className="secondary-btn" onClick={onCorrect} disabled={continuing}>Correct legal name</button>
-        <button type="button" className="primary-btn" onClick={continueToStripe} disabled={!confirmed || continuing}>{continuing ? 'Opening Stripe…' : 'My name matches — Continue to Stripe'}</button>
+        <button type="button" className="primary-btn" onClick={continueToStripe} disabled={!confirmed || continuing}>{continuing ? 'Opening Stripe…' : 'Confirm details & verify ID'}</button>
       </footer>
     </section>
   </div>;
 }
 
-function IdentityVerificationPanel({ legalName, status, verified, errorCode, saving, onStart, onRefresh, onEditProfile }) {
+function IdentityVerificationPanel({ legalName, birthday, status, verified, errorCode, saving, onStart, onRefresh, onEditProfile }) {
   const requiresInput = ['unverified', 'requires_input', 'canceled', 'redacted'].includes(status);
   const failed = ['requires_input', 'canceled', 'redacted'].includes(status);
   const configurationRequired = status === 'configuration_required' || errorCode === 'identity_results_access_required';
@@ -6496,7 +6513,7 @@ function IdentityVerificationPanel({ legalName, status, verified, errorCode, sav
     ? 'Run Stripe Identity again'
     : retryRequired
       ? 'Retry Stripe Identity'
-      : legalName ? 'Confirm name & verify ID' : 'Start Stripe Identity';
+      : legalName ? 'Confirm details & verify ID' : 'Start Stripe Identity';
   return <div className={`identity-verification-panel ${verified ? 'verified' : status}`} role="status" aria-live="polite">
     {failed ? <AlertTriangle size={30} /> : verified ? <CheckCircle2 size={30} /> : <ShieldCheck size={30} />}
     <div>
@@ -6523,11 +6540,10 @@ function IdentityVerificationPanel({ legalName, status, verified, errorCode, sav
       {(configurationRequired || failed) && <a href="tel:+18605586031">Call Rent Me CT for help</a>}
       {resultsUnavailable && <span className="identity-results-warning" role="alert">Stripe received your submission, but Rent Me CT could not securely retrieve the comparison results. You do not need to resubmit unless we contact you.</span>}
       <small>This identity check does not replace Rent Me CT’s separate driver-license validity and insurance review.</small>
-      {legalName && status === 'unverified' && !configurationRequired && <div className="identity-name-saved-value">
-        <span>Name on your government ID</span><strong>{legalName}</strong>
-        <small>Include any middle name or initial exactly as it appears on your ID.</small>
-        <button type="button" className="secondary-btn" disabled={saving} onClick={() => onEditProfile('full_name')}>Edit legal name</button>
-      </div>}
+      {legalName && status === 'unverified' && !configurationRequired && <>
+        <IdentityDetailsReview legalName={legalName} birthday={birthday} onEdit={onEditProfile} disabled={saving} />
+        <small>Check both details against your ID, including any middle name or initial.</small>
+      </>}
       <div className="identity-verification-actions">
         {requiresInput && !configurationRequired && <button type="button" className="primary-btn" onClick={onStart} disabled={saving}>{saving ? 'Opening Stripe...' : identityActionLabel}</button>}
         {!verified && <button type="button" className="secondary-btn" onClick={onRefresh} disabled={saving}>{saving ? 'Checking...' : 'Refresh status'}</button>}

@@ -23,7 +23,7 @@ function ageForDate(value, today = new Date()) {
   return age;
 }
 
-function readableBirthday(value) {
+export function readableBirthday(value) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ''));
   if (!match) return '';
   return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))

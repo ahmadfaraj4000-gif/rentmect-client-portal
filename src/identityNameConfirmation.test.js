@@ -14,10 +14,12 @@ test('Stripe Identity requires an explicit legal-name confirmation first', () =>
   assert.match(source, /callStripeIdentity\('create_identity_verification', true\)/);
 });
 
-test('the confirmation lets customers correct their legal name before Stripe', () => {
-  assert.match(source, /function correctLegalNameBeforeIdentity/);
-  assert.match(source, /setIdentityCorrectionTarget\('full_name'\)/);
-  assert.match(source, /Correct legal name/);
+test('the confirmation displays the saved name and birthday and offers an editor for each', () => {
+  assert.match(source, /function editDetailsBeforeIdentity/);
+  assert.match(source, /onEdit\('full_name'\)/);
+  assert.match(source, /onEdit\('date_of_birth'\)/);
+  assert.match(source, /birthday=\{identityProfile\?\.date_of_birth\}/);
+  assert.match(source, /Confirm details & verify ID/);
   assert.match(styles, /\.identity-name-confirmation-modal/);
   assert.match(styles, /\.identity-name-confirm-checkbox/);
 });
