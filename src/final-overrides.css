@@ -2563,3 +2563,7 @@ body:has(.customer-menu[open]) { overflow: hidden; }
 @media (max-width: 400px) {
   .customer-trip-actions { grid-template-columns: 1fr; }
 }
+.customer-portal .portal-notice-wrap {
+  top: auto;
+  bottom: max(16px, env(safe-area-inset-bottom));
+}

@@ -201,7 +201,7 @@ function App() {
   const [balanceConfirmationFailed, setBalanceConfirmationFailed] = useState(false);
   const navigationRef = useRef(null);
   const [agreementModalOpen, setAgreementModalOpen] = useState(false);
-  const [tripManagerOpen, setTripManagerOpen] = useState(false);
+  const [tripManagerOpen, setTripManagerOpen] = useState(null);
 
   const [reservationForm, setReservationForm] = useState({
     vehicleId: '',
@@ -1032,7 +1032,7 @@ function App() {
     .includes(currentRental?.status);
   const canManageTrip = ['active', 'overdue', 'return_initiated'].includes(currentRental?.status);
   const effectiveTripChangeChoice = tripChangeChoice || currentRental?.trip_change_intent || '';
-  const showTripManager = Boolean(canManageTrip && (tripManagerOpen || returnConfirmationSent || pendingExtension || approvedUnpaidExtension));
+  const showTripManager = Boolean(canManageTrip && (tripManagerOpen ?? Boolean(returnConfirmationSent || openExtensionRequest)));
   const mobileStatusItems = [
     currentRental
       ? {
@@ -3540,7 +3540,7 @@ async function verifyPhoneCode(options = {}) {
                   <SummaryItem label="Time Left" value={returnCountdown.value} />
                   <SummaryItem label="Pickup / Return Location" value={paymentPaid ? RENTMECT_ADDRESS : 'Address provided after checkout'} />
                 </div>
-                {canManageTrip && <button className="secondary-btn manage-trip-btn" type="button" onClick={() => setTripManagerOpen((open) => !open)}>
+                {canManageTrip && <button className="secondary-btn manage-trip-btn" type="button" aria-expanded={showTripManager} onClick={() => setTripManagerOpen(!showTripManager)}>
                   <Car size={18}/> {showTripManager ? 'Hide Trip Options' : 'Manage This Trip'}
                 </button>}
                 {showTripManager && <>
