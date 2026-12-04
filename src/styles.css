@@ -4106,3 +4106,14 @@ body {
     gap: 18px !important;
   }
 }
+
+.preview-public-signin {
+  width: min(460px, calc(100% - 32px));
+  margin: clamp(24px, 8vh, 80px) auto;
+  display: grid;
+  gap: 16px;
+}
+.preview-public-signin .preview-auth-section { grid-template-columns: 1fr; }
+.preview-public-signin .preview-section-title { margin-bottom: 18px; }
+.preview-public-signin h1 { margin: 0; font-size: 24px; }
+.preview-public-signin [hidden] { display: none; }

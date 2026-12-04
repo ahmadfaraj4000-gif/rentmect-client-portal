@@ -5467,6 +5467,72 @@ function PreviewGuestExperience({
   if (page === 'checkout') {
     const adminManagedBooking = Boolean(adminBookingHandoff?.rental_id);
     const returningPath = adminBookingHandoff?.customer_path === 'returning';
+    const publicSignIn = directCheckout && !adminManagedBooking;
+    const emailForm = (
+      <form className="preview-auth-section" onSubmit={emailOtpSent ? verifyEmailOtp : handleAuth}>
+        {!publicSignIn && <div className="preview-section-number">1</div>}
+        <div className="preview-section-content">
+          <div className="preview-section-title">
+            <div>
+              {publicSignIn ? <h1>Sign in to continue</h1> : <h2>Contact information</h2>}
+              <p hidden={publicSignIn}>{adminManagedBooking ? 'Use the exact email that received this booking link.' : 'We’ll use this email for your receipt and secure trip access.'}</p>
+            </div>
+            <ShieldCheck size={22} />
+          </div>
+          <label>
+            <span>Email address</span>
+            <input
+              ref={emailInputRef}
+              type="email"
+              autoComplete="email"
+              placeholder="you@example.com"
+              value={authForm.email}
+              onChange={(event) => update('email', event.target.value)}
+              disabled={emailOtpSent || emailAuthBusy}
+              required
+            />
+          </label>
+          {emailOtpSent && (
+            <label>
+              <span>One-time email code</span>
+              <input
+                ref={emailCodeInputRef}
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                placeholder="Enter the code from your email"
+                value={emailOtp}
+                onChange={(event) => setEmailOtp(event.target.value.replace(/\D/g, '').slice(0, 8))}
+                required
+              />
+            </label>
+          )}
+          <button className="preview-primary-button" type="submit" disabled={emailAuthBusy || checkoutExpired}>
+            {emailAuthBusy ? 'Please wait…' : emailOtpSent ? 'Verify email & continue' : publicSignIn ? 'Email me a sign-in code' : 'Continue with email'}
+            <ChevronRight size={18} />
+          </button>
+          {message && <p className="preview-inline-message" role="status" aria-live="polite">{message}</p>}
+          {emailOtpSent && (
+            <button className="preview-text-button" type="button" onClick={() => {
+              setEmailOtp('');
+              setEmailOtpSent(false);
+            }}>
+              Use a different email
+            </button>
+          )}
+          <p hidden={publicSignIn} className="preview-security-note"><ShieldCheck size={16} /> {adminManagedBooking
+            ? 'The link never signs anyone in automatically. The booking email must be verified.'
+            : 'Returning customers receive the same secure code—no temporary passwords.'}</p>
+        </div>
+      </form>
+    );
+    if (publicSignIn) {
+      return (
+        <main className="preview-public-signin">
+          {checkoutSecondsRemaining !== null && <CheckoutHoldTimer secondsRemaining={checkoutSecondsRemaining} expired={checkoutExpired} compact />}
+          {emailForm}
+        </main>
+      );
+    }
     return (
       <div className="preview-guest-shell">
         <PreviewTopbar
@@ -5493,60 +5559,7 @@ function PreviewGuestExperience({
                 </div>
               )}
             </div>
-            <form className="preview-auth-section" onSubmit={emailOtpSent ? verifyEmailOtp : handleAuth}>
-              <div className="preview-section-number">1</div>
-              <div className="preview-section-content">
-                <div className="preview-section-title">
-                  <div>
-                    <h2>Contact information</h2>
-                    <p>{adminManagedBooking ? 'Use the exact email that received this booking link.' : 'We’ll use this email for your receipt and secure trip access.'}</p>
-                  </div>
-                  <ShieldCheck size={22} />
-                </div>
-                <label>
-                  <span>Email address</span>
-                  <input
-                    ref={emailInputRef}
-                    type="email"
-                    placeholder="you@example.com"
-                    value={authForm.email}
-                    onChange={(event) => update('email', event.target.value)}
-                    disabled={emailOtpSent || emailAuthBusy}
-                    required
-                  />
-                </label>
-                {emailOtpSent && (
-                  <label>
-                    <span>One-time email code</span>
-                    <input
-                      ref={emailCodeInputRef}
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      placeholder="Enter the code from your email"
-                      value={emailOtp}
-                      onChange={(event) => setEmailOtp(event.target.value.replace(/\D/g, '').slice(0, 8))}
-                      required
-                    />
-                  </label>
-                )}
-                <button className="preview-primary-button" type="submit" disabled={emailAuthBusy || checkoutExpired}>
-                  {emailAuthBusy ? 'Please wait…' : emailOtpSent ? 'Verify email & continue' : 'Continue with email'}
-                  <ChevronRight size={18} />
-                </button>
-                {message && <p className="preview-inline-message" role="status" aria-live="polite">{message}</p>}
-                {emailOtpSent && (
-                  <button className="preview-text-button" type="button" onClick={() => {
-                    setEmailOtp('');
-                    setEmailOtpSent(false);
-                  }}>
-                    Use a different email
-                  </button>
-                )}
-                <p className="preview-security-note"><ShieldCheck size={16} /> {adminManagedBooking
-                  ? 'The link never signs anyone in automatically. The booking email must be verified.'
-                  : 'Returning customers receive the same secure code—no temporary passwords.'}</p>
-              </div>
-            </form>
+            {emailForm}
           </section>
           <PreviewTripSummary
             reservationForm={reservationForm}
