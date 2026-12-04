@@ -4113,6 +4113,13 @@ body {
   display: grid;
   gap: 16px;
 }
+.preview-public-signin .checkout-hold-timer.compact {
+  background: #aa1d2a;
+  border-color: #aa1d2a;
+  color: #fff;
+}
+.preview-public-signin .checkout-hold-timer span { color: inherit; }
+.preview-public-signin .checkout-hold-timer svg { flex-shrink: 0; }
 .preview-public-signin .preview-auth-section { grid-template-columns: 1fr; }
 .preview-public-signin .preview-section-title { margin-bottom: 18px; }
 .preview-public-signin h1 { margin: 0; font-size: 24px; }
