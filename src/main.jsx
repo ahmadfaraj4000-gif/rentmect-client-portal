@@ -592,10 +592,10 @@ function App() {
   }, [session, pendingBookingId, pendingVehicleId, reservationForm.vehicleId, profileForm.phone]);
 
   useEffect(() => {
-    if (profile?.full_name && !signatureName) {
+    if (profile?.full_name) {
       setSignatureName(profile.full_name);
     }
-  }, [profile, signatureName]);
+  }, [profile?.full_name]);
 
   useEffect(() => {
     if (!session?.user?.id || !portalDataReady) return;
@@ -2448,7 +2448,7 @@ function loadSavedBookingFromWebsite() {
     notify('All steps complete. Your rental is ready for pickup.', 'success');
   }
 
-  async function signAgreement() {
+  async function signAgreement(image = signatureImageData) {
     if (agreementSaving) return;
     setAgreementError('');
     if (!session?.user?.id) {
@@ -2466,7 +2466,7 @@ function loadSavedBookingFromWebsite() {
       return;
     }
 
-    if (!signatureImageData) {
+    if (!image) {
       notify('Use your typed signature or draw in the signature box.');
       return;
     }
@@ -2491,7 +2491,7 @@ function loadSavedBookingFromWebsite() {
         pricingPeriods: currentAccount?.pricing_periods,
         extensionVehicle: vehicles.find((item) => item.id === approvedUnpaidExtension?.replacement_vehicle_id),
         signatureName: signatureName.trim(),
-        signatureImageData,
+        signatureImageData: image,
       });
       const agreementHash = await sha256(snapshot);
 
@@ -2502,7 +2502,7 @@ function loadSavedBookingFromWebsite() {
         p_agreement_snapshot: snapshot,
         p_agreement_hash: agreementHash,
         p_user_agent: navigator.userAgent,
-        p_signature_data: signatureImageData,
+        p_signature_data: image,
       });
 
       if (error) throw error;
@@ -3461,7 +3461,7 @@ function loadSavedBookingFromWebsite() {
           identityErrorCode={identityErrorCode}
           identityVerified={identityVerified}
           identitySaving={identitySaving}
-          startIdentityVerification={startIdentityVerification}
+          startIdentityVerification={() => callStripeIdentity('create_identity_verification', true)}
           refreshIdentityVerification={refreshIdentityVerification}
           uploadDocument={uploadDocument}
           uploadInsurancePacket={uploadInsurancePacket}
@@ -3471,6 +3471,10 @@ function loadSavedBookingFromWebsite() {
           insuranceCoverage={insuranceCoverage}
           setInsuranceCoverage={setInsuranceCoverage}
           agreementSigned={agreementSigned}
+          agreementForm={<CheckoutAgreement currentRental={currentRental} agreementText={agreementTextWithDetails} agreementChecked={agreementChecked}
+            setAgreementChecked={setAgreementChecked} signatureName={signatureName} setSignatureName={setSignatureName}
+            signatureImageData={signatureImageData} setSignatureImageData={setSignatureImageData}
+            signAgreement={signAgreement} agreementSaving={agreementSaving} agreementError={agreementError} />}
           openAgreement={() => setAgreementModalOpen(true)}
           paymentPaid={paymentPaid}
           paymentPartiallyPaid={paymentPartiallyPaid}
@@ -4834,6 +4838,72 @@ function WizardModal({
   );
 }
 
+function typedSignatureImage(signatureName) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 900;
+  canvas.height = 220;
+  const context = canvas.getContext('2d');
+  context.fillStyle = '#172033';
+  context.font = 'italic 52px Georgia, serif';
+  context.fillText(signatureName.trim(), 24, 130, 852);
+  return canvas.toDataURL('image/png');
+}
+
+function PreviousAgreementSignature({ currentRental, disabled, onUse }) {
+  const [previousSignature, setPreviousSignature] = useState(null);
+  useEffect(() => {
+    let active = true;
+    setPreviousSignature(null);
+    if (!currentRental?.id || !currentRental.user_id) return;
+    supabase.from('rental_signatures').select('signature_name,signature_data,agreement_snapshot')
+      .eq('rental_id', currentRental.id).eq('user_id', currentRental.user_id)
+      .order('signed_at', { ascending: false }).limit(1).maybeSingle().then(({ data }) => {
+        if (!active || !data?.signature_name) return;
+        const image = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(data.signature_data)
+          ? data.signature_data : extractSignatureImage(data.agreement_snapshot);
+        if (image) setPreviousSignature({ rentalId: currentRental.id, name: data.signature_name, image });
+      }).catch(() => {});
+    return () => { active = false; };
+  }, [currentRental?.id, currentRental?.user_id]);
+
+  if (!previousSignature || previousSignature.rentalId !== currentRental?.id) return null;
+  return <button type="button" className="secondary-btn" disabled={disabled}
+    onClick={() => onUse(previousSignature)}>Use my previous signature for this agreement</button>;
+}
+
+function CheckoutAgreement({ currentRental, agreementText, agreementChecked, setAgreementChecked, signatureName,
+  setSignatureName, signatureImageData, setSignatureImageData, signAgreement, agreementSaving, agreementError }) {
+  return <form className="checkout-agreement" onSubmit={(event) => {
+    event.preventDefault();
+    if (signatureName.trim()) void signAgreement(signatureImageData || typedSignatureImage(signatureName));
+  }}>
+    <div className="agreement-scroll-box" tabIndex="0" aria-label="Complete rental agreement"
+      dangerouslySetInnerHTML={{ __html: agreementMarkup(agreementText) }} />
+    <fieldset className="agreement-sign-fields" disabled={agreementSaving}>
+      <legend>Electronic signature</legend>
+      <label className="signature-field"><span>Full legal name</span>
+        <input className="signature-input" autoComplete="name" value={signatureName} required pattern=".*\S.*"
+          onChange={(event) => { setSignatureName(event.target.value); setSignatureImageData(''); }} />
+      </label>
+      <PreviousAgreementSignature currentRental={currentRental} disabled={!agreementChecked} onUse={({ name, image }) => {
+        setSignatureName(name);
+        setSignatureImageData(image);
+      }} />
+      <details><summary>{signatureImageData ? 'View or change signature' : 'Draw a signature instead'}</summary>
+        <SignaturePad value={signatureImageData} disabled={agreementSaving} onChange={setSignatureImageData} />
+      </details>
+      <label className="checkbox-row"><input type="checkbox" required checked={agreementChecked}
+        onChange={(event) => setAgreementChecked(event.target.checked)} />
+        <span>I have read and agree to the rental agreement and consent to sign electronically using the name above or my drawn signature.</span>
+      </label>
+      {agreementError && <p className="agreement-signing-error" role="alert">{agreementError}</p>}
+      <button type="submit" className="preview-primary-button"><FileSignature size={18} />
+        {agreementSaving ? 'Saving signed agreement…' : 'Agree & sign'}
+      </button>
+    </fieldset>
+  </form>;
+}
+
 function AgreementModal({
   agreementText, agreementChecked, agreementSigned, setAgreementChecked,
   signatureName, setSignatureName, signatureImageData, setSignatureImageData,
@@ -4850,22 +4920,6 @@ function AgreementModal({
   const displayedAgreement = alreadySigned ? currentRental.agreement_snapshot : agreementText;
   const ready = agreementChecked && signatureName.trim() && signatureImageData;
 
-  const [previousSignature, setPreviousSignature] = useState(null);
-  useEffect(() => {
-    let active = true;
-    setPreviousSignature(null);
-    if (alreadySigned || !currentRental?.id || !currentRental.user_id) return;
-    supabase.from('rental_signatures').select('signature_name,signature_data,agreement_snapshot')
-      .eq('rental_id', currentRental.id).eq('user_id', currentRental.user_id)
-      .order('signed_at', { ascending: false }).limit(1).maybeSingle().then(({ data }) => {
-        if (!active || !data?.signature_name) return;
-        const image = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(data.signature_data)
-          ? data.signature_data : extractSignatureImage(data.agreement_snapshot);
-        if (image) setPreviousSignature({ rentalId: currentRental.id, name: data.signature_name, image });
-      }).catch(() => {});
-    return () => { active = false; };
-  }, [alreadySigned, currentRental?.id, currentRental?.user_id]);
-
   function jumpToSignature() {
     signBoxRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
     acknowledgmentRef.current?.focus({ preventScroll: true });
@@ -4877,14 +4931,7 @@ function AgreementModal({
       nameRef.current?.focus();
       return;
     }
-    const canvas = document.createElement('canvas');
-    canvas.width = 900;
-    canvas.height = 220;
-    const context = canvas.getContext('2d');
-    context.fillStyle = '#172033';
-    context.font = 'italic 52px Georgia, serif';
-    context.fillText(signatureName.trim(), 24, 130, 852);
-    setSignatureImageData(canvas.toDataURL('image/png'));
+    setSignatureImageData(typedSignatureImage(signatureName));
     setValidationError('');
   }
 
@@ -4933,12 +4980,11 @@ function AgreementModal({
             setSignatureImageData('');
             setValidationError('');
           }} /></label>
-          {previousSignature && previousSignature.rentalId === currentRental?.id &&
-            <button type="button" className="secondary-btn" disabled={!agreementChecked} onClick={() => {
-              setSignatureName(previousSignature.name);
-              setSignatureImageData(previousSignature.image);
-              setValidationError('');
-            }}>Use my previous signature for this agreement</button>}
+          <PreviousAgreementSignature currentRental={currentRental} disabled={!agreementChecked} onUse={({ name, image }) => {
+            setSignatureName(name);
+            setSignatureImageData(image);
+            setValidationError('');
+          }} />
           <button className="secondary-btn signature-type-button" type="button" onClick={useTypedSignature}>Use my typed signature</button>
           <p className="signature-help">Or draw below with your finger, mouse, or pen.</p>
           <SignaturePad value={signatureImageData} disabled={agreementSaving} onChange={(value) => { setSignatureImageData(value); setValidationError(''); }} />
@@ -5024,7 +5070,7 @@ function SignaturePad({ value, onChange, disabled = false }) {
   }, [value]);
   return <div className="signature-pad-wrap">
     <div className="signature-pad-header"><strong>Signature preview / draw here</strong><button className="link-btn" type="button" disabled={disabled} onClick={clear}>Clear signature</button></div>
-    <canvas ref={canvasRef} className="signature-pad" width="720" height="220" onPointerDown={start} onPointerMove={move} onPointerUp={stop} onPointerCancel={stop} onLostPointerCapture={stop} aria-label="Draw your signature, or use the typed signature button above" aria-disabled={disabled} />
+    <canvas ref={canvasRef} className="signature-pad" width="720" height="220" onPointerDown={start} onPointerMove={move} onPointerUp={stop} onPointerCancel={stop} onLostPointerCapture={stop} aria-label="Draw your signature" aria-disabled={disabled} />
   </div>;
 }
 
@@ -5711,6 +5757,7 @@ function PreviewCheckout({
   insuranceCoverage,
   setInsuranceCoverage,
   agreementSigned,
+  agreementForm,
   openAgreement,
   paymentPaid,
   paymentPartiallyPaid,
@@ -5885,6 +5932,7 @@ function PreviewCheckout({
               errorCode={identityErrorCode}
               verified={identityVerified}
               saving={identitySaving}
+              legalName={profileForm.full_name}
               onStart={startIdentityVerification}
               onRefresh={() => refreshIdentityVerification(true)}
               onEditProfile={(target) => {
@@ -5906,11 +5954,9 @@ function PreviewCheckout({
           </PreviewCheckoutSection>
 
           <PreviewCheckoutSection sectionKey="agreement" number="4" title="Rental agreement" summary={agreementSigned ? 'Agreement signed' : 'Review the terms and add your signature'} completed={agreementSigned} open={activeSection === 'agreement'} onOpen={() => setActiveSection('agreement')}>
-            <div className="preview-agreement-summary">
-              <FileSignature size={28} />
-              <div><strong>{agreementSigned ? 'Agreement signed successfully' : 'Sign your agreement in 3 easy steps'}</strong><p>{agreementSigned ? 'This requirement is complete. Payment is your final step.' : '1. Review and accept. 2. Add a typed or drawn signature. 3. Save and continue.'}</p></div>
-            </div>
-            <button className="preview-primary-button" type="button" onClick={openAgreement} disabled={!documentsComplete}>{agreementSigned ? 'View signed agreement' : 'Review & sign agreement'} <ChevronRight size={18} /></button>
+            {agreementSigned
+              ? <button className="preview-secondary-button" type="button" onClick={openAgreement}>View signed agreement</button>
+              : documentsComplete ? agreementForm : <p>Upload your driver license and insurance to sign this agreement.</p>}
           </PreviewCheckoutSection>
 
           <PreviewCheckoutSection sectionKey="payment" number="5" title="Payment" summary={paymentPaid ? 'Payment complete' : paymentPartiallyPaid ? `Remaining balance ${money(amountDue)}` : `Due today ${money(total)}`} completed={paymentPaid} open={activeSection === 'payment'} onOpen={() => setActiveSection('payment')}>
@@ -6444,7 +6490,7 @@ function IdentityNameConfirmationModal({ fullName, onCancel, onCorrect, onConfir
   </div>;
 }
 
-function IdentityVerificationPanel({ status, verified, errorCode, saving, onStart, onRefresh, onEditProfile }) {
+function IdentityVerificationPanel({ legalName, status, verified, errorCode, saving, onStart, onRefresh, onEditProfile }) {
   const requiresInput = ['unverified', 'requires_input', 'canceled', 'redacted'].includes(status);
   const failed = ['requires_input', 'canceled', 'redacted'].includes(status);
   const configurationRequired = status === 'configuration_required' || errorCode === 'identity_results_access_required';
@@ -6474,7 +6520,7 @@ function IdentityVerificationPanel({ status, verified, errorCode, saving, onStar
     ? 'Run Stripe Identity again'
     : retryRequired
       ? 'Retry Stripe Identity'
-      : 'Start Stripe Identity';
+      : legalName ? 'Confirm name & verify ID' : 'Start Stripe Identity';
   return <div className={`identity-verification-panel ${verified ? 'verified' : status}`} role="status" aria-live="polite">
     {failed ? <AlertTriangle size={30} /> : verified ? <CheckCircle2 size={30} /> : <ShieldCheck size={30} />}
     <div>
@@ -6501,6 +6547,11 @@ function IdentityVerificationPanel({ status, verified, errorCode, saving, onStar
       {(configurationRequired || failed) && <a href="tel:+18605586031">Call Rent Me CT for help</a>}
       {resultsUnavailable && <span className="identity-results-warning" role="alert">Stripe received your submission, but Rent Me CT could not securely retrieve the comparison results. You do not need to resubmit unless we contact you.</span>}
       <small>This identity check does not replace Rent Me CT’s separate driver-license validity and insurance review.</small>
+      {legalName && status === 'unverified' && !configurationRequired && <div className="identity-name-saved-value">
+        <span>Name on your government ID</span><strong>{legalName}</strong>
+        <small>Include any middle name or initial exactly as it appears on your ID.</small>
+        <button type="button" className="secondary-btn" disabled={saving} onClick={() => onEditProfile('full_name')}>Edit legal name</button>
+      </div>}
       <div className="identity-verification-actions">
         {requiresInput && !configurationRequired && <button type="button" className="primary-btn" onClick={onStart} disabled={saving}>{saving ? 'Opening Stripe...' : identityActionLabel}</button>}
         {!verified && <button type="button" className="secondary-btn" onClick={onRefresh} disabled={saving}>{saving ? 'Checking...' : 'Refresh status'}</button>}
