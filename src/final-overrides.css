@@ -2571,3 +2571,21 @@ body:has(.customer-menu[open]) { overflow: hidden; }
 .checkout-agreement { display: grid; gap: 16px; min-width: 0; }
 .checkout-agreement .agreement-scroll-box { margin: 0; max-height: 38dvh; overflow: auto; overflow-wrap: anywhere; }
 .checkout-agreement summary { cursor: pointer; font-weight: 650; }
+
+.preview-upload-grid { align-items: start; }
+.preview-upload-grid .checkout-packet { padding: 0; border: 0; background: none; min-width: 0; }
+.preview-upload-grid .preview-upload-card { box-sizing: border-box; width: 100%; min-height: 185px; }
+.preview-upload-card:focus-within { outline: 2px solid #17633e; outline-offset: 2px; }
+.preview-upload-card progress { width: min(100%, 170px); height: 8px; accent-color: #17633e; }
+.packet-file-row { display: grid; gap: 6px; min-width: 0; }
+.packet-file-row > span { overflow-wrap: anywhere; font-weight: 650; }
+.packet-file-row .link-btn { justify-self: start; }
+.preview-upload-card:has(progress) { opacity: 1; }
+.preview-upload-card em { color: #194d36; }
+
+.checkout-file-picker { display: grid; align-content: start; gap: 8px; min-width: 0; }
+.checkout-file-picker .preview-upload-card { width: 100%; font: inherit; color: inherit; }
+.checkout-file-picker .preview-upload-card.complete { color: #155d2a; }
+.checkout-file-picker .preview-upload-card:disabled { opacity: 1; cursor: progress; }
+.upload-source-options { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; }
+.upload-source-options button { min-height: 44px; padding: 5px; background: white; color: #194d36; border: 1px solid #b9c5be; border-radius: 7px; font: inherit; font-size: .85rem; font-weight: 650; cursor: pointer; }
