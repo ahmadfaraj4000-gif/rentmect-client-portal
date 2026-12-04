@@ -260,6 +260,7 @@ function App() {
   const [savedPhoneVerified, setPhoneVerified] = useState(false);
 
   const [phoneCode, setPhoneCode] = useState('');
+  const checkingPhoneCode = useRef(false);
   const [sendingCode, setSendingCode] = useState(false);
   const [verifyingCode, setVerifyingCode] = useState(false);
   const [agreementChecked, setAgreementChecked] = useState(false);
@@ -1803,6 +1804,7 @@ function loadSavedBookingFromWebsite() {
       return;
     }
 
+    setPhoneCode('');
     setSendingCode(true);
     try {
       // Twilio Verify only sends to the phone stored on the authenticated profile.
@@ -1841,65 +1843,52 @@ function loadSavedBookingFromWebsite() {
     }
   }
 
-async function verifyPhoneCode(options = {}) {
-  const successMessage = typeof options?.successMessage === 'string'
-    ? options.successMessage
-    : 'Phone verified.';
+  async function verifyPhoneCode(code) {
+    if (checkingPhoneCode.current || sendingCode || !session?.user?.id) return false;
+    checkingPhoneCode.current = true;
+    setVerifyingCode(true);
+    try {
+      const { data, error } = await supabase.functions.invoke('check-phone-code', {
+        body: {
+          phone: normalizeUSPhone(profileForm.phone),
+          code,
+        },
+      });
+      if (error) {
+        notify(await functionInvokeErrorMessage(error, 'Phone verification failed.'));
+        return false;
+      }
 
-  if (!session?.user?.id) return false;
+      if (data?.verified === true || data?.status === 'approved') {
+        setPhoneVerified(true);
 
-  if (!profileForm.phone.trim()) {
-    notify('Add your phone number first.');
-    return false;
-  }
-
-  if (!phoneCode.trim()) {
-    notify('Enter the verification code.');
-    return false;
-  }
-
-  setVerifyingCode(true);
-  try {
-    const { data, error } = await supabase.functions.invoke('check-phone-code', {
-      body: {
-        phone: normalizeUSPhone(profileForm.phone),
-        code: phoneCode.trim(),
-      },
-    });
-    if (error) {
-      notify(await functionInvokeErrorMessage(error, 'Phone verification failed.'));
-      return false;
-    }
-
-    if (data?.verified === true || data?.status === 'approved') {
-      setPhoneVerified(true);
-      setPhoneCode('');
-
-      const { data: updatedProfile, error: profileError } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', session.user.id)
-        .single();
-      if (profileError) {
-        notify('Phone verified. Continuing securely…', 'success');
+        const { data: updatedProfile, error: profileError } = await supabase
+          .from('profiles')
+          .select('*')
+          .eq('id', session.user.id)
+          .single();
+        if (profileError) {
+          notify('Phone verified. Continuing securely…', 'success');
+          return true;
+        }
+        if (updatedProfile) setProfile(updatedProfile);
+        notify('Phone verified. Continuing…', 'success');
         return true;
       }
-      if (updatedProfile) setProfile(updatedProfile);
-      notify(successMessage, 'success');
-      return true;
+      notify(data?.error || 'That code is invalid or expired. Request a new code and try again.');
+      return false;
+    } catch (error) {
+      notify(error?.message || 'Phone verification failed. Please try again.');
+      return false;
+    } finally {
+      checkingPhoneCode.current = false;
+      setPhoneCode('');
+      setVerifyingCode(false);
     }
-    notify(data?.error || 'That code is invalid or expired. Request a new code and try again.');
-    return false;
-  } catch (error) {
-    notify(error?.message || 'Phone verification failed. Please try again.');
-    return false;
-  } finally {
-    setVerifyingCode(false);
   }
-}
 
-  async function continuePreviewContact() {
-    if (!phoneVerified) {
+  async function continuePreviewContact(options = {}) {
+    if (!phoneVerified && options.phoneJustVerified !== true) {
       notify('Verify your phone number to continue.');
       return;
     }
@@ -3372,9 +3361,9 @@ async function verifyPhoneCode(options = {}) {
           setPhoneCode={setPhoneCode}
           updateProfilePhone={updateProfilePhone}
           sendPhoneCode={sendPhoneCode}
-          verifyPhoneCode={async () => {
-            const verified = await verifyPhoneCode({ successMessage: 'Phone verified. Continuing…' });
-            if (verified) await continuePreviewContact();
+          verifyPhoneCode={async (code) => {
+            const verified = await verifyPhoneCode(code);
+            if (verified) await continuePreviewContact({ phoneJustVerified: true });
           }}
           sendingCode={sendingCode}
           verifyingCode={verifyingCode}
@@ -4017,8 +4006,8 @@ async function verifyPhoneCode(options = {}) {
           setPhoneCode={setPhoneCode}
           updateProfilePhone={updateProfilePhone}
           sendPhoneCode={sendPhoneCode}
-          verifyPhoneCode={async () => {
-            const verified = await verifyPhoneCode({ successMessage: 'Phone verified. Continuing…' });
+          verifyPhoneCode={async (code) => {
+            const verified = await verifyPhoneCode(code);
             if (verified) await nextWizardStep({ phoneJustVerified: true });
           }}
           sendingCode={sendingCode}
@@ -4217,6 +4206,24 @@ function VehicleReminderModal({ vehicle, onClose }) {
   </div>;
 }
 
+function CheckoutPhoneCode({ value, onChange, onComplete, busy, sending }) {
+  return (
+    <label>
+      <span>Phone verification code</span>
+      <input className="preview-code-input" inputMode="numeric" autoComplete="one-time-code"
+        placeholder="6-digit code" value={value} readOnly={busy} disabled={sending}
+        onChange={(event) => {
+          const code = event.target.value.replace(/\D/g, '');
+          if (code.length > 6) return;
+          onChange(code);
+          if (code.length === 6) void onComplete(code);
+        }}
+      />
+      <small role="status">{busy ? 'Verifying…' : 'Enter the code to continue automatically.'}</small>
+    </label>
+  );
+}
+
 function WizardModal({
   wizardSteps,
   wizardStep,
@@ -4294,7 +4301,7 @@ function WizardModal({
   const vehicleInventoryUnavailable = wizardStep === 1 && !currentRental && inventoryStatus !== 'ready';
   const selectedAvailability = bookingAvailabilityDecision(bookingAvailability, reservationForm, selectedVehicle?.id);
   const vehicleAvailabilityUnconfirmed = wizardStep === 1 && !currentRental && !hasWebsiteHold && !bookingFlowTestMode && !selectedAvailability.available;
-  const wizardPrimaryDisabled = reservationSaving || waitingForVehicleSelection || vehicleInventoryUnavailable || vehicleAvailabilityUnconfirmed;
+  const wizardPrimaryDisabled = (wizardStep === 0 && verifyingCode) || reservationSaving || waitingForVehicleSelection || vehicleInventoryUnavailable || vehicleAvailabilityUnconfirmed;
 
   useEffect(() => {
     wizardBodyRef.current?.scrollTo({ top: 0, behavior: 'auto' });
@@ -4387,6 +4394,7 @@ function WizardModal({
                   autoComplete="tel"
                   placeholder="Example: 8605551234"
                   value={profileForm.phone}
+                  disabled={verifyingCode || sendingCode}
                   onChange={(e) => {
                     updateProfilePhone(e.target.value);
                   }}
@@ -4396,29 +4404,14 @@ function WizardModal({
                 <SmsTransactionalPreference profileForm={profileForm} setProfileForm={setProfileForm} />
                 <SmsVerificationDisclosure />
 
-                <button className="primary-btn" type="button" onClick={sendPhoneCode} disabled={sendingCode || phoneVerified}>
+                <button className="primary-btn" type="button" onClick={sendPhoneCode} disabled={sendingCode || verifyingCode || phoneVerified}>
                   {phoneVerified ? 'Phone Verified' : sendingCode ? 'Saving & sending...' : 'Save Details & Send Verification Code'}
                 </button>
                 {!phoneVerified && <small>Your renter details and phone number are saved automatically before the code is sent.</small>}
 
-                {!phoneVerified && (
-                  <>
-                    <label><span>Phone verification code</span><input
-                      placeholder="Enter verification code"
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      value={phoneCode}
-                      onChange={(e) => {
-                        setWizardReminder(null);
-                        setPhoneCode(e.target.value.replace(/\D/g, '').slice(0, 10));
-                      }}
-                    /></label>
-
-                  <button className="primary-btn" type="button" onClick={verifyPhoneCode} disabled={verifyingCode}>
-                    {verifyingCode ? 'Verifying…' : 'Verify & continue'}
-                  </button>
-                </>
-              )}
+                {!phoneVerified && <CheckoutPhoneCode value={phoneCode} busy={verifyingCode} sending={sendingCode}
+                  onChange={(code) => { setWizardReminder(null); setPhoneCode(code); }}
+                  onComplete={verifyPhoneCode} />}
               </>}
             </div>
           )}
@@ -5794,18 +5787,19 @@ function PreviewCheckout({
               {!correctingIdentity && <>
                 <label className="preview-full-field"><span>Email</span><input value={userEmail} disabled /></label>
                 <label className="preview-full-field"><span>What will you use the vehicle for?</span><textarea maxLength="500" value={profileForm.intended_vehicle_use} onChange={(event) => setProfileForm({ ...profileForm, intended_vehicle_use: event.target.value })} placeholder="Personal transportation, work, family trip…" /></label>
-                <label className="preview-full-field"><span>Mobile number</span><input value={profileForm.phone} onChange={(event) => updateProfilePhone(event.target.value)} placeholder="(860) 555-0123" /></label>
+                <label className="preview-full-field"><span>Mobile number</span><input disabled={verifyingCode || sendingCode} value={profileForm.phone} onChange={(event) => updateProfilePhone(event.target.value)} placeholder="(860) 555-0123" /></label>
                 <div className="preview-full-field"><EmailMarketingPreference profileForm={profileForm} setProfileForm={setProfileForm} /></div>
                 <div className="preview-full-field"><SmsTransactionalPreference profileForm={profileForm} setProfileForm={setProfileForm} /></div>
                 <div className="preview-full-field"><SmsVerificationDisclosure /></div>
               </>}
             </div>
             {!correctingIdentity && <div className="preview-inline-actions">
-              <button className="preview-secondary-button" type="button" onClick={sendPhoneCode} disabled={sendingCode || phoneVerified}>{phoneVerified ? 'Phone verified' : sendingCode ? 'Saving & sending…' : 'Save details & send verification code'}</button>
+              <button className="preview-secondary-button" type="button" onClick={sendPhoneCode} disabled={sendingCode || verifyingCode || phoneVerified}>{phoneVerified ? 'Phone verified' : sendingCode ? 'Saving & sending…' : 'Save details & send verification code'}</button>
               {!phoneVerified && <small>Your renter details and phone number are saved automatically before the code is sent.</small>}
-              {!phoneVerified && <><input className="preview-code-input" inputMode="numeric" autoComplete="one-time-code" value={phoneCode} onChange={(event) => setPhoneCode(event.target.value.replace(/\D/g, '').slice(0, 10))} placeholder="Verification code" /><button className="preview-primary-button" type="button" onClick={verifyPhoneCode} disabled={verifyingCode}>{verifyingCode ? 'Verifying…' : 'Verify & continue'}</button></>}
+              {!phoneVerified && <CheckoutPhoneCode value={phoneCode} busy={verifyingCode} sending={sendingCode}
+                onChange={setPhoneCode} onComplete={verifyPhoneCode} />}
             </div>}
-            {(correctingIdentity || phoneVerified) && <button className="preview-primary-button" type="button" onClick={continueContact} disabled={reservationSaving || checkoutExpired}>{reservationSaving ? 'Continuing…' : correctingIdentity ? 'Save correction & return to Identity' : 'Continue'} <ChevronRight size={18} /></button>}
+            {(correctingIdentity || phoneVerified) && <button className="preview-primary-button" type="button" onClick={continueContact} disabled={verifyingCode || reservationSaving || checkoutExpired}>{reservationSaving ? 'Continuing…' : correctingIdentity ? 'Save correction & return to Identity' : 'Continue'} <ChevronRight size={18} /></button>}
           </PreviewCheckoutSection>
 
           <PreviewCheckoutSection sectionKey="identity" number="2" title="Identity verification" summary={identityVerified ? 'Verified for this reservation' : identityStatus === 'processing' ? 'Verification processing' : 'Government ID and selfie'} completed={identityVerified} open={activeSection === 'identity'} onOpen={() => setActiveSection('identity')}>
