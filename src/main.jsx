@@ -137,6 +137,9 @@ function App() {
   const [message, setMessage] = useState('');
   const [emailOtpSent, setEmailOtpSent] = useState(false);
   const checkingEmailCode = useRef(false);
+  const sendingEmailCode = useRef(false);
+  const emailRetryTimes = useRef(new Map());
+  const [emailRetryAt, setEmailRetryAt] = useState(0);
   const [emailOtp, setEmailOtp] = useState('');
   const [emailAuthBusy, setEmailAuthBusy] = useState(false);
   const [notice, setNotice] = useState(null);
@@ -1620,33 +1623,63 @@ function loadSavedBookingFromWebsite() {
       return;
     }
 
-    setEmailAuthBusy(true);
-    const redirectUrl = new URL(window.location.href);
-    redirectUrl.hash = '';
-    const { error } = await supabase.auth.signInWithOtp({
-      email,
-      options: {
-        shouldCreateUser: !adminBookingToken && !merchantDocumentsRoute,
-        emailRedirectTo: redirectUrl.toString(),
-        data: {
-          pending_booking: JSON.parse(localStorage.getItem('rentmect_pending_booking') || '{}'),
-          pending_booking_id: pendingBookingId || getBookingIdFromUrl() || '',
-        },
-      },
-    });
-    setEmailAuthBusy(false);
-
-    if (error) {
-      setMessage(error.message);
+    if (sendingEmailCode.current || checkingEmailCode.current || checkoutExpired) return;
+    const retryAt = emailRetryTimes.current.get(email) || 0;
+    if (Date.now() < retryAt) {
+      setEmailRetryAt(retryAt);
+      setEmailOtpSent(true);
+      setMessage(`Check ${email} for your latest code. You can request another when the timer ends.`);
       return;
     }
 
-    setEmailOtpSent(true);
-    setMessage(`Verification email sent to ${email}. Enter the one-time code from that email.`);
+    function startCooldown(seconds) {
+      const deadline = Date.now() + seconds * 1000;
+      emailRetryTimes.current.set(email, deadline);
+      setEmailRetryAt(deadline);
+    }
+
+    sendingEmailCode.current = true;
+    setEmailAuthBusy(true);
+    setMessage(emailOtpSent ? 'Sending a new code…' : 'Sending your code…');
+    try {
+      const redirectUrl = new URL(window.location.href);
+      redirectUrl.hash = '';
+      const { error } = await supabase.auth.signInWithOtp({
+        email,
+        options: {
+          shouldCreateUser: !adminBookingToken && !merchantDocumentsRoute,
+          emailRedirectTo: redirectUrl.toString(),
+          data: {
+            pending_booking: JSON.parse(localStorage.getItem('rentmect_pending_booking') || '{}'),
+            pending_booking_id: pendingBookingId || getBookingIdFromUrl() || '',
+          },
+        },
+      });
+      if (error) {
+        if (error.status === 429 || error.code === 'over_email_send_rate_limit') {
+          const seconds = Number(error.message?.match(/(\d+)\s*seconds?/i)?.[1]);
+          startCooldown(seconds || 30);
+          setEmailOtpSent(true);
+          setMessage(`Too many requests. Check ${email}, including spam, for your latest code or try again when the timer ends.`);
+        } else {
+          setMessage(`Couldn't send the email. ${error.message} Check the address and try again.`);
+        }
+        return;
+      }
+      startCooldown(30);
+      setEmailOtp('');
+      setEmailOtpSent(true);
+      setMessage(`Code sent to ${email}. Enter the 8 digits from the newest email. If it hasn’t arrived, check spam.`);
+    } catch {
+      setMessage('Couldn’t send the code. Check your connection and try again.');
+    } finally {
+      sendingEmailCode.current = false;
+      setEmailAuthBusy(false);
+    }
   }
 
   async function updateEmailCode(value) {
-    if (checkingEmailCode.current || !emailOtpSent || checkoutExpired) return;
+    if (sendingEmailCode.current || checkingEmailCode.current || !emailOtpSent || checkoutExpired) return;
     const token = value.replace(/\D/g, '');
     if (token.length > 8) return;
     setEmailOtp(token);
@@ -1661,7 +1694,10 @@ function loadSavedBookingFromWebsite() {
 
       if (error) {
         setEmailOtp('');
-        setMessage(error.message);
+        const invalidCode = error.code === 'otp_expired' || /invalid|expired/i.test(error.message);
+        setMessage(invalidCode
+          ? 'That code is incorrect or expired. Enter all 8 digits from the newest email, or request a new code below.'
+          : `Email verification failed. ${error.message} Try again or request a new code.`);
         return;
       }
 
@@ -3293,9 +3329,9 @@ function loadSavedBookingFromWebsite() {
           handleAuth={handleAuth}
           updateEmailCode={updateEmailCode}
           emailOtp={emailOtp}
-          setEmailOtp={setEmailOtp}
           emailOtpSent={emailOtpSent}
-          setEmailOtpSent={setEmailOtpSent}
+          emailRetryAt={emailRetryAt}
+          changeEmail={() => { setEmailOtp(''); setEmailOtpSent(false); setMessage(''); }}
           emailAuthBusy={emailAuthBusy}
           message={message}
           reservationForm={reservationForm}
@@ -3316,9 +3352,9 @@ function loadSavedBookingFromWebsite() {
           handleAuth={handleAuth}
           updateEmailCode={updateEmailCode}
           emailOtp={emailOtp}
-          setEmailOtp={setEmailOtp}
           emailOtpSent={emailOtpSent}
-          setEmailOtpSent={setEmailOtpSent}
+          emailRetryAt={emailRetryAt}
+          changeEmail={() => { setEmailOtp(''); setEmailOtpSent(false); setMessage(''); }}
           emailAuthBusy={emailAuthBusy}
           message={message}
           checkoutIntent={checkoutIntent}
@@ -5367,9 +5403,9 @@ function PreviewGuestExperience({
   handleAuth,
   updateEmailCode,
   emailOtp,
-  setEmailOtp,
   emailOtpSent,
-  setEmailOtpSent,
+  emailRetryAt,
+  changeEmail,
   emailAuthBusy,
   message,
   reservationForm,
@@ -5460,14 +5496,7 @@ function PreviewGuestExperience({
             <ChevronRight size={18} />
           </button>}
           {message && <p className="preview-inline-message" role="status" aria-live="polite">{message}</p>}
-          {emailOtpSent && (
-            <button className="preview-text-button" type="button" disabled={emailAuthBusy} onClick={() => {
-              setEmailOtp('');
-              setEmailOtpSent(false);
-            }}>
-              Use a different email
-            </button>
-          )}
+          {emailOtpSent && <EmailCodeRecovery retryAt={emailRetryAt} busy={emailAuthBusy} resend={handleAuth} changeEmail={changeEmail} />}
           <p hidden={publicSignIn} className="preview-security-note"><ShieldCheck size={16} /> {adminManagedBooking
             ? 'The link never signs anyone in automatically. The booking email must be verified.'
             : 'Returning customers receive the same secure code—no temporary passwords.'}</p>
@@ -5982,15 +6011,36 @@ function PreviewTripSummary({ taxRate, reservationForm, rentalTotal, serviceFeeT
   );
 }
 
+function EmailCodeRecovery({ retryAt, busy, resend, changeEmail }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    setNow(Date.now());
+    if (retryAt <= Date.now()) return;
+    const timer = window.setInterval(() => {
+      const current = Date.now();
+      setNow(current);
+      if (current >= retryAt) window.clearInterval(timer);
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [retryAt]);
+  const seconds = Math.max(0, Math.ceil((retryAt - now) / 1000));
+  return <div className="email-code-recovery">
+    <button type="button" disabled={busy || seconds > 0} onClick={resend}>
+      {seconds ? `Resend code in ${seconds}s` : 'Resend code'}
+    </button>
+    <button type="button" disabled={busy} onClick={changeEmail}>Use a different email</button>
+  </div>;
+}
+
 function AuthScreen({
   authForm,
   setAuthForm,
   handleAuth,
   updateEmailCode,
   emailOtp,
-  setEmailOtp,
   emailOtpSent,
-  setEmailOtpSent,
+  emailRetryAt,
+  changeEmail,
   emailAuthBusy,
   message,
   checkoutIntent,
@@ -6066,10 +6116,7 @@ function AuthScreen({
           {emailAuthBusy ? 'Please wait…' : 'Email My Secure Sign-In'}
         </button>}
 
-        {emailOtpSent && <button className="link-btn" type="button" disabled={emailAuthBusy} onClick={() => {
-          setEmailOtp('');
-          setEmailOtpSent(false);
-        }}>Use a different email</button>}
+        {emailOtpSent && <EmailCodeRecovery retryAt={emailRetryAt} busy={emailAuthBusy} resend={handleAuth} changeEmail={changeEmail} />}
 
         <p className="auth-legal-links">By continuing, you acknowledge the <a href="https://rentmect.com/terms.html" target="_blank" rel="noopener noreferrer">Website and SMS Terms</a> and <a href="https://rentmect.com/privacy-policy.html" target="_blank" rel="noopener noreferrer">Privacy Policy</a>.</p>
       </form>

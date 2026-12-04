@@ -4124,3 +4124,11 @@ body {
 .preview-public-signin .preview-section-title { margin-bottom: 18px; }
 .preview-public-signin h1 { margin: 0; font-size: 24px; }
 .preview-public-signin [hidden] { display: none; }
+
+.email-code-recovery { display: flex; gap: 8px 16px; flex-wrap: wrap; }
+.email-code-recovery button {
+  min-height: 44px; padding: 4px 0; background: transparent; border: 0;
+  color: inherit; font: inherit; font-weight: 650; text-decoration: underline;
+  text-underline-offset: 3px; cursor: pointer;
+}
+.email-code-recovery button:disabled { opacity: .7; cursor: default; text-decoration: none; }
