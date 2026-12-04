@@ -2567,3 +2567,7 @@ body:has(.customer-menu[open]) { overflow: hidden; }
   top: auto;
   bottom: max(16px, env(safe-area-inset-bottom));
 }
+
+.checkout-agreement { display: grid; gap: 16px; min-width: 0; }
+.checkout-agreement .agreement-scroll-box { margin: 0; max-height: 38dvh; overflow: auto; overflow-wrap: anywhere; }
+.checkout-agreement summary { cursor: pointer; font-weight: 650; }
