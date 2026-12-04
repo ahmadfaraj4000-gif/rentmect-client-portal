@@ -22,9 +22,8 @@ import {
   Download,
   FileSignature,
   FileText,
-  LogOut,
   MapPin,
-  Menu,
+  Phone,
   MessageCircle,
   ShieldCheck,
   Tag,
@@ -200,8 +199,7 @@ function App() {
   const billingLink = statementParams.get('billing') === '1' || Boolean(statementRentalId || linkedChargeId);
   const [statementRevision, setStatementRevision] = useState(0);
   const [balanceConfirmationFailed, setBalanceConfirmationFailed] = useState(false);
-  const [isMobileClientNav, setIsMobileClientNav] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 760px)').matches);
-  const [navCollapsed, setNavCollapsed] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 760px)').matches);
+  const navigationRef = useRef(null);
   const [agreementModalOpen, setAgreementModalOpen] = useState(false);
   const [tripManagerOpen, setTripManagerOpen] = useState(false);
 
@@ -281,32 +279,6 @@ function App() {
       noticeTimeoutRef.current = window.setTimeout(() => setNotice(null), 7000);
     }
   }
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return undefined;
-    const mediaQuery = window.matchMedia('(max-width: 760px)');
-    const syncMobileNav = () => {
-      setIsMobileClientNav(mediaQuery.matches);
-      setNavCollapsed(mediaQuery.matches);
-    };
-    syncMobileNav();
-    mediaQuery.addEventListener('change', syncMobileNav);
-    return () => mediaQuery.removeEventListener('change', syncMobileNav);
-  }, []);
-
-  useEffect(() => {
-    if (!isMobileClientNav || navCollapsed) return undefined;
-    const previousOverflow = document.body.style.overflow;
-    const closeOnEscape = (event) => {
-      if (event.key === 'Escape') setNavCollapsed(true);
-    };
-    document.body.style.overflow = 'hidden';
-    window.addEventListener('keydown', closeOnEscape);
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      window.removeEventListener('keydown', closeOnEscape);
-    };
-  }, [isMobileClientNav, navCollapsed]);
 
   useEffect(() => {
     let mounted = true;
@@ -3250,10 +3222,25 @@ async function verifyPhoneCode(options = {}) {
         { key: 'messages', label: 'Messages', icon: MessageCircle },
       ];
 
+  const canOpenExtension = canManageTrip && !returnConfirmationSent && currentRental.status !== 'return_initiated';
+  const extensionActionLabel = openExtensionRequest ? 'View extension' : 'Extend rental';
+
+  function openRentalExtension() {
+    navigationRef.current?.close();
+    setActiveTab('overview');
+    setTripManagerOpen(true);
+    if (!openExtensionRequest) void chooseTripChange('extend');
+    window.requestAnimationFrame(() => {
+      const title = document.getElementById('extensionWorkflowTitle');
+      title?.focus({ preventScroll: true });
+      title?.scrollIntoView({ block: 'start' });
+    });
+  }
+
   function selectClientTab(key) {
     setActiveTab(key);
     window.requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: 'auto' }));
-    if (isMobileClientNav) setNavCollapsed(true);
+    navigationRef.current?.close();
   }
 
   function retryPortalSection(label) {
@@ -3465,84 +3452,37 @@ async function verifyPhoneCode(options = {}) {
   }
 
   return (
-    <div className={`portal-shell compact-shell ${navCollapsed ? 'nav-collapsed' : ''}`}>
-      {isMobileClientNav && !navCollapsed && (
-        <button
-          type="button"
-          className="mobile-drawer-scrim"
-          aria-label="Close client navigation"
-          onClick={() => setNavCollapsed(true)}
-        />
-      )}
-      {isMobileClientNav && (
-        <aside className={`mobile-drawer client-mobile-drawer ${navCollapsed ? '' : 'open'}`} aria-label="Client navigation">
-          <div className="mobile-drawer-brand">
-            <img src={logoUrl} alt="Rent Me CT" width="512" height="180" />
-          </div>
-          <button className="mobile-drawer-close" type="button" onClick={() => setNavCollapsed(true)} aria-label="Close client navigation">
-            <X size={22} />
-          </button>
-          <nav className="mobile-drawer-nav" id="client-mobile-drawer-navigation">
-            {tabs.map(({ key, label, icon: Icon }) => (
-              <button key={key} type="button" className={activeTab === key ? 'active' : ''} onClick={() => selectClientTab(key)} aria-current={activeTab === key ? 'page' : undefined}>
-                <Icon size={20}/><span>{label}</span>
-              </button>
-            ))}
-          </nav>
-          <div className="mobile-drawer-footer">
-            <button type="button" onClick={signOut}><LogOut size={19}/><span>Log Out</span></button>
-          </div>
-        </aside>
-      )}
-      {!isMobileClientNav && (
-        <aside className={`sidebar ${navCollapsed ? 'collapsed' : ''}`} aria-label="Client navigation">
-          <div className="brand-block">
-            <img className="brand-logo" src={logoUrl} alt="Rent Me CT" width="512" height="180" />
-          </div>
-          <button className="nav-toggle" type="button" onClick={() => setNavCollapsed(!navCollapsed)} aria-expanded={!navCollapsed} aria-controls="client-primary-navigation" aria-label={navCollapsed ? 'Expand client navigation' : 'Collapse client navigation'}>
-            {navCollapsed ? <Menu size={17} /> : <X size={17} />}<span>{navCollapsed ? 'Expand' : 'Collapse'}</span>
-          </button>
-          <nav className="side-nav tab-nav" id="client-primary-navigation">
-            {tabs.map(({ key, label, icon: Icon }) => (
-              <button key={key} type="button" className={activeTab === key ? 'active' : ''} onClick={() => selectClientTab(key)} aria-current={activeTab === key ? 'page' : undefined}>
-                <Icon size={18}/><span>{label}</span>
-              </button>
-            ))}
-          </nav>
-          <button className="logout-btn" onClick={signOut}><LogOut size={17}/><span>Log Out</span></button>
-        </aside>
-      )}
+    <div className="portal-shell compact-shell customer-portal">
+      <dialog className="customer-menu" ref={navigationRef} id="customer-menu" aria-label="Client navigation">
+        <div className="customer-menu-toolbar">
+          <img src={logoUrl} alt="Rent Me CT" />
+          <button type="button" className="customer-menu-toggle" aria-label="Close client navigation" onClick={() => navigationRef.current.close()}><X size={24} /></button>
+        </div>
+        <nav className="customer-menu-links" aria-label="Account">
+          {tabs.map(({ key, label }) => (
+            <button key={key} type="button" onClick={() => selectClientTab(key)} aria-current={activeTab === key ? 'page' : undefined}>{label}</button>
+          ))}
+          {canOpenExtension && <button type="button" onClick={openRentalExtension}>{extensionActionLabel}</button>}
+          {paymentPaid && <button type="button" onClick={() => { navigationRef.current.close(); openMaps(); }}>Pickup location</button>}
+          <button type="button" onClick={() => { navigationRef.current.close(); signOut(); }}>Log out</button>
+          <a className="customer-office-call" href="tel:+18605586031"><Phone size={18} /> Call the office</a>
+        </nav>
+      </dialog>
 
       <main id="portal-main-content" className="portal-main compact-main">
         {notice && <div className="portal-notice-wrap"><Notice notice={notice} onDismiss={() => setNotice(null)} /></div>}
-        <header className="portal-header compact-header">
-          {isMobileClientNav && navCollapsed && (
-            <button
-              type="button"
-              className="mobile-drawer-trigger"
-              aria-label="Open client navigation"
-              aria-controls="client-mobile-drawer-navigation"
-              aria-expanded="false"
-              onClick={() => setNavCollapsed(false)}
-            >
-              <Menu size={22} />
-            </button>
-          )}
-          <div className="client-header-copy">
-            <p className="eyebrow">Welcome back</p>
-            <h1>{clientFirstName}</h1>
-            <span>{userEmail} • {emailVerified ? 'Email verified' : 'Email verification pending'}</span>
-          </div>
-          <div className="header-actions">
-            {paymentPaid && <button className="return-btn" onClick={openMaps}>
-              <MapPin size={18} /> Pickup Location
-            </button>}
-            {!paymentPaid && <button className="primary-btn" onClick={beginWizard}>
-              <CheckCircle2 size={18} /> {currentRental ? 'Resume Reservation' : 'Create Reservation'}
-            </button>}
-          </div>
+        <header className="customer-menu-toolbar customer-page-toolbar">
+          <img src={logoUrl} alt="Rent Me CT" />
+          <button type="button" className="customer-menu-toggle" aria-label="Open client navigation" aria-haspopup="dialog" aria-controls="customer-menu" onClick={() => navigationRef.current.showModal()}>
+            <span aria-hidden="true" />
+          </button>
         </header>
-
+        <div className="customer-greeting">
+          <div><p className="eyebrow">Welcome back</p><h1>{clientFirstName}</h1></div>
+          {!paymentPaid && <button className="primary-btn" onClick={beginWizard}>
+            {currentRental ? 'Resume Reservation' : 'Create Reservation'}
+          </button>}
+        </div>
         <PortalDataHealth health={portalHealth} onRetry={retryPortalSection} />
 
         {checkoutHoldActive && (
@@ -3564,12 +3504,17 @@ async function verifyPhoneCode(options = {}) {
             <section className="hero-panel compact-hero" id="reservation">
               <div>
                 <p className="eyebrow">{currentRental ? 'Current Rental' : 'Reservation Setup'}</p>
+                <h2>{displayedVehicle?.name || 'Finish Your Rental'}</h2>
+                {canOpenExtension && <div className="customer-trip-actions">
+                  <p>Return by <strong>{formatRentalDate(overviewReturnDate, overviewReturnTime)}</strong></p>
+                  <button type="button" className="primary-btn" onClick={openRentalExtension}><Clock size={18} /> {extensionActionLabel}</button>
+                  {paymentPaid && <button type="button" className="customer-ghost" onClick={openMaps}><MapPin size={17} /> Pickup location</button>}
+                </div>}
                 {displayedVehicle && !isBookingFlowTestVehicle(displayedVehicle) && (
                   <div className="selected-vehicle-media">
                     <img src={getVehicleImage(displayedVehicle)} alt={`${displayedVehicle.name} rental vehicle`} width="640" height="400" loading="lazy" />
                   </div>
                 )}
-                <h2>{displayedVehicle?.name || 'Finish Your Rental'}</h2>
                 <p>
                   {allGuidedStepsComplete
                     ? 'All required steps are complete. This is the active vehicle and trip currently recorded by Rent Me CT.'
@@ -3649,7 +3594,7 @@ async function verifyPhoneCode(options = {}) {
                     <div className="extension-heading">
                       <div>
                         <span className="extension-step-label">Your continuation</span>
-                        <strong id="extensionWorkflowTitle">{displayedExtensionMode === 'switch' ? 'Switch vehicle' : 'Keep this car longer'}</strong>
+                        <strong id="extensionWorkflowTitle" tabIndex={-1}>{displayedExtensionMode === 'switch' ? 'Switch vehicle' : 'Keep this car longer'}</strong>
                       </div>
                       <ExtensionProgress stage={extensionWorkflowStage}/>
                     </div>
