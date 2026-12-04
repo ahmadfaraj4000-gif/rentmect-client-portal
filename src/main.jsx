@@ -136,6 +136,7 @@ function App() {
   const [startupAttempt, setStartupAttempt] = useState(0);
   const [message, setMessage] = useState('');
   const [emailOtpSent, setEmailOtpSent] = useState(false);
+  const checkingEmailCode = useRef(false);
   const [emailOtp, setEmailOtp] = useState('');
   const [emailAuthBusy, setEmailAuthBusy] = useState(false);
   const [notice, setNotice] = useState(null);
@@ -1644,51 +1645,60 @@ function loadSavedBookingFromWebsite() {
     setMessage(`Verification email sent to ${email}. Enter the one-time code from that email.`);
   }
 
-  async function verifyEmailOtp(event) {
-    event.preventDefault();
-    const email = authForm.email.trim().toLowerCase();
-    const token = emailOtp.trim();
-    if (!email || !token) {
-      setMessage('Enter the one-time code from your email.');
-      return;
-    }
+  async function updateEmailCode(value) {
+    if (checkingEmailCode.current || !emailOtpSent || checkoutExpired) return;
+    const token = value.replace(/\D/g, '');
+    if (token.length > 8) return;
+    setEmailOtp(token);
+    if (token.length !== 8) return;
 
+    checkingEmailCode.current = true;
     setEmailAuthBusy(true);
-    const { data, error } = await supabase.auth.verifyOtp({ email, token, type: 'email' });
+    setMessage('Verifying email…');
+    const email = authForm.email.trim().toLowerCase();
+    try {
+      const { data, error } = await supabase.auth.verifyOtp({ email, token, type: 'email' });
 
-    if (error) {
-      setEmailAuthBusy(false);
-      setMessage(error.message);
-      return;
-    }
-
-    if (adminBookingToken) {
-      const { data: claimed, error: claimError } = await supabase.rpc('claim_manual_booking_handoff', {
-        p_token: adminBookingToken,
-      });
-      if (claimError || !claimed?.rental_id) {
-        await supabase.auth.signOut();
-        setSession(null);
-        setAdminBookingClaimed(false);
+      if (error) {
         setEmailOtp('');
-        setEmailOtpSent(false);
-        setEmailAuthBusy(false);
-        setMessage(claimError?.message || 'That email is not attached to this booking. Use the email that received the link.');
+        setMessage(error.message);
         return;
       }
-      setAdminBookingHandoff(claimed);
-      setAdminBookingRentalId(claimed.rental_id);
-      setAdminBookingClaimed(true);
-      setPreviewPage('checkout');
-      const guidedUrl = new URL(window.location.href);
-      guidedUrl.searchParams.delete('adminBooking');
-      guidedUrl.searchParams.set('adminRental', claimed.rental_id);
-      guidedUrl.searchParams.set('adminPath', claimed.customer_path === 'returning' ? 'returning' : 'new');
-      window.history.replaceState({}, '', `${guidedUrl.pathname}${guidedUrl.search}${guidedUrl.hash}`);
+
+      if (adminBookingToken) {
+        const { data: claimed, error: claimError } = await supabase.rpc('claim_manual_booking_handoff', {
+          p_token: adminBookingToken,
+        });
+        if (claimError || !claimed?.rental_id) {
+          await supabase.auth.signOut();
+          setSession(null);
+          setAdminBookingClaimed(false);
+          setEmailOtp('');
+          setEmailOtpSent(false);
+          setMessage(claimError?.message || 'That email is not attached to this booking. Use the email that received the link.');
+          return;
+        }
+        setAdminBookingHandoff(claimed);
+        setAdminBookingRentalId(claimed.rental_id);
+        setAdminBookingClaimed(true);
+        setPreviewPage('checkout');
+        const guidedUrl = new URL(window.location.href);
+        guidedUrl.searchParams.delete('adminBooking');
+        guidedUrl.searchParams.set('adminRental', claimed.rental_id);
+        guidedUrl.searchParams.set('adminPath', claimed.customer_path === 'returning' ? 'returning' : 'new');
+        window.history.replaceState({}, '', `${guidedUrl.pathname}${guidedUrl.search}${guidedUrl.hash}`);
+      }
+      setEmailOtp('');
+      setEmailOtpSent(false);
+      if (data?.session) setSession(data.session);
+      setMessage('Email verified. Opening your booking checklist…');
+    } catch (error) {
+      setEmailOtp('');
+      setMessage(error?.message || 'Email verification failed. Please try again.');
+    } finally {
+      checkingEmailCode.current = false;
+      setEmailAuthBusy(false);
     }
-    setEmailAuthBusy(false);
-    if (data?.session) setSession(data.session);
-    setMessage('Email verified. Opening your booking checklist…');
   }
 
   async function signOut() {
@@ -3281,7 +3291,7 @@ function loadSavedBookingFromWebsite() {
           authForm={authForm}
           setAuthForm={setAuthForm}
           handleAuth={handleAuth}
-          verifyEmailOtp={verifyEmailOtp}
+          updateEmailCode={updateEmailCode}
           emailOtp={emailOtp}
           setEmailOtp={setEmailOtp}
           emailOtpSent={emailOtpSent}
@@ -3304,7 +3314,7 @@ function loadSavedBookingFromWebsite() {
           authForm={authForm}
           setAuthForm={setAuthForm}
           handleAuth={handleAuth}
-          verifyEmailOtp={verifyEmailOtp}
+          updateEmailCode={updateEmailCode}
           emailOtp={emailOtp}
           setEmailOtp={setEmailOtp}
           emailOtpSent={emailOtpSent}
@@ -5355,7 +5365,7 @@ function PreviewGuestExperience({
   authForm,
   setAuthForm,
   handleAuth,
-  verifyEmailOtp,
+  updateEmailCode,
   emailOtp,
   setEmailOtp,
   emailOtpSent,
@@ -5407,7 +5417,7 @@ function PreviewGuestExperience({
     const returningPath = adminBookingHandoff?.customer_path === 'returning';
     const publicSignIn = directCheckout && !adminManagedBooking;
     const emailForm = (
-      <form className="preview-auth-section" onSubmit={emailOtpSent ? verifyEmailOtp : handleAuth}>
+      <form className="preview-auth-section" onSubmit={emailOtpSent ? (event) => event.preventDefault() : handleAuth}>
         {!publicSignIn && <div className="preview-section-number">1</div>}
         <div className="preview-section-content">
           <div className="preview-section-title">
@@ -5439,18 +5449,19 @@ function PreviewGuestExperience({
                 autoComplete="one-time-code"
                 placeholder="Enter the code from your email"
                 value={emailOtp}
-                onChange={(event) => setEmailOtp(event.target.value.replace(/\D/g, '').slice(0, 8))}
+                readOnly={emailAuthBusy}
+                onChange={(event) => updateEmailCode(event.target.value)}
                 required
               />
             </label>
           )}
-          <button className="preview-primary-button" type="submit" disabled={emailAuthBusy || checkoutExpired}>
-            {emailAuthBusy ? 'Please wait…' : emailOtpSent ? 'Verify email & continue' : publicSignIn ? 'Email me a sign-in code' : 'Continue with email'}
+          {!emailOtpSent && <button className="preview-primary-button" type="submit" disabled={emailAuthBusy || checkoutExpired}>
+            {emailAuthBusy ? 'Please wait…' : publicSignIn ? 'Email me a sign-in code' : 'Continue with email'}
             <ChevronRight size={18} />
-          </button>
+          </button>}
           {message && <p className="preview-inline-message" role="status" aria-live="polite">{message}</p>}
           {emailOtpSent && (
-            <button className="preview-text-button" type="button" onClick={() => {
+            <button className="preview-text-button" type="button" disabled={emailAuthBusy} onClick={() => {
               setEmailOtp('');
               setEmailOtpSent(false);
             }}>
@@ -5975,7 +5986,7 @@ function AuthScreen({
   authForm,
   setAuthForm,
   handleAuth,
-  verifyEmailOtp,
+  updateEmailCode,
   emailOtp,
   setEmailOtp,
   emailOtpSent,
@@ -6006,7 +6017,7 @@ function AuthScreen({
 
   return (
     <div className="auth-screen">
-      <form className="auth-card" onSubmit={emailOtpSent ? verifyEmailOtp : handleAuth}>
+      <form className="auth-card" onSubmit={emailOtpSent ? (event) => event.preventDefault() : handleAuth}>
         <header className="auth-heading">
           <img className="auth-logo" src={logoMobileUrl} alt="Rent Me CT" width="360" height="112" />
           <span className="auth-portal-label">Client portal</span>
@@ -6041,7 +6052,8 @@ function AuthScreen({
                 autoComplete="one-time-code"
                 placeholder="8-digit code"
                 value={emailOtp}
-                onChange={(e) => setEmailOtp(e.target.value.replace(/\D/g, '').slice(0, 8))}
+                readOnly={emailAuthBusy}
+                onChange={(event) => updateEmailCode(event.target.value)}
                 required
               />
             </label>
@@ -6050,11 +6062,11 @@ function AuthScreen({
 
         {message && <p className="auth-message" role="status" aria-live="polite">{message}</p>}
 
-        <button className="primary-btn" type="submit" disabled={emailAuthBusy || checkoutExpired}>
-          {emailAuthBusy ? 'Please wait…' : emailOtpSent ? 'Verify & Open Booking' : 'Email My Secure Sign-In'}
-        </button>
+        {!emailOtpSent && <button className="primary-btn" type="submit" disabled={emailAuthBusy || checkoutExpired}>
+          {emailAuthBusy ? 'Please wait…' : 'Email My Secure Sign-In'}
+        </button>}
 
-        {emailOtpSent && <button className="link-btn" type="button" onClick={() => {
+        {emailOtpSent && <button className="link-btn" type="button" disabled={emailAuthBusy} onClick={() => {
           setEmailOtp('');
           setEmailOtpSent(false);
         }}>Use a different email</button>}
