@@ -1,3 +1,4 @@
+import { transferRentalDocument } from './documentTransfer.js';
 import { agreementCopy, agreementMarkup, taxRateSuffix } from './agreementCopy.js';
 import { additionalChargeBalance } from './additionalChargeBalance.js';
 import { bookingAvailabilityKey, bookingAvailabilityDecision, fetchBookingAvailability } from './bookingAvailability.js';
@@ -187,6 +188,9 @@ function App() {
   const [bookingAvailability, setBookingAvailability] = useState({ key: '', status: 'idle', rows: [] });
   const [availabilityAttempt, setAvailabilityAttempt] = useState(0);
   const [documents, setDocuments] = useState([]);
+  const currentDocuments = useRef(documents);
+  currentDocuments.current = documents;
+  const [uploadProgress, setUploadProgress] = useState({});
   const [messages, setMessages] = useState([]);
   const [reports, setReports] = useState([]);
   const [extensionRequests, setExtensionRequests] = useState([]);
@@ -2144,6 +2148,24 @@ function loadSavedBookingFromWebsite() {
     notify('Start a new reservation by choosing dates and a vehicle.');
   }
 
+  function recordDocumentRows(rows) {
+    const ids = new Set(rows.map((row) => row.id));
+    const next = [...rows, ...currentDocuments.current.filter((row) => !ids.has(row.id))];
+    currentDocuments.current = next;
+    setDocuments(next);
+    return next;
+  }
+
+  function reportUpload(key, bytes, total) {
+    const percent = Math.min(100, Math.floor(bytes * 100 / Math.max(1, total)));
+    setUploadProgress((prev) => prev[key] === percent ? prev : { ...prev, [key]: percent });
+  }
+  async function uploadAccessToken() {
+    const { data, error } = await supabase.auth.getSession();
+    if (error || !data?.session?.access_token) throw new Error('Please sign in again to upload your documents.');
+    return data.session.access_token;
+  }
+
   async function uploadDocument(event, documentType, { createNew = false, extensionRequestId = null } = {}) {
     const file = event.target.files?.[0];
     if (!file || !session?.user?.id) return;
@@ -2155,88 +2177,37 @@ function loadSavedBookingFromWebsite() {
       return;
     }
 
+    event.target.value = '';
+    reportUpload(uploadBusyKey, 0, file.size);
     setDocumentUploadBusy((current) => ({ ...current, [uploadBusyKey]: true }));
     try {
       const rental = currentRental || (await createReservationIfNeeded());
-
-      if (!rental?.id) {
-        notify('Create a reservation before uploading documents.');
-        return;
-      }
-
-    const existingDocument = createNew
-      ? null
-      : documentType === 'license'
-        ? latestDocument(documents, 'license')
-        : latestDocument(documents.filter((document) => document.rental_id === rental.id), 'insurance');
-    const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '-');
-    const existingPath = existingDocument?.file_path || existingDocument?.storage_path || existingDocument?.path;
-    const path = existingPath || `${session.user.id}/${documentType}/${Date.now()}-${safeName}`;
-
-    const { error: uploadError } = await supabase.storage
-      .from('rental-documents')
-      .upload(path, file, { upsert: Boolean(existingDocument) });
-
-    if (uploadError) {
-      notify(uploadError.message);
-      return;
-    }
-
-    if (existingDocument?.id) {
-      const { data, error } = await supabase.rpc('replace_customer_rental_document', {
-        p_document_id: existingDocument.id,
-        p_file_path: path,
-      });
-
-      if (error) {
-        notify(error.message);
-        return;
-      }
-
-      const nextDocuments = documents.map((item) => (item.id === data.id ? data : item));
-      setDocuments(nextDocuments);
+      if (!rental?.id) throw new Error('Create a reservation before uploading documents.');
+      const existingDocument = createNew ? null : documentType === 'license'
+        ? latestDocument(currentDocuments.current, 'license')
+        : latestDocument(currentDocuments.current.filter((doc) => doc.rental_id === rental.id), 'insurance');
+      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '-');
+      const path = `${session.user.id}/${documentType}/${crypto.randomUUID()}-${safeName}`;
+      await transferRentalDocument(path, file, await uploadAccessToken(), (bytes) => reportUpload(uploadBusyKey, bytes, file.size));
+      const { data, error } = existingDocument?.id
+        ? await supabase.rpc('replace_customer_rental_document', { p_document_id: existingDocument.id, p_file_path: path })
+        : await supabase.from('rental_documents').insert({
+          user_id: session.user.id,
+          rental_id: rental.id,
+          document_type: documentType,
+          file_path: path,
+          status: 'pending_review',
+          extension_request_id: extensionRequestId,
+        }).select().single();
+      if (error) throw error;
+      const nextDocuments = recordDocumentRows([data]);
       await syncRentalDocumentReviewStatus(rental, nextDocuments);
       await maybeMarkReadyForPickup(rental, nextDocuments);
-      notify(`${documentTypeLabel(documentType)} replaced.`);
-      if (event.target) event.target.value = '';
-      if (wizardOpen && documentType === 'license' && wizardStep === 3) {
-        setWizardStep(4);
-      } else if (wizardOpen && documentType === 'insurance' && wizardStep === 4) {
-        setWizardStep(5);
-      }
-      return;
-    }
-
-    const { data, error } = await supabase
-      .from('rental_documents')
-      .insert({
-        user_id: session.user.id,
-        rental_id: rental.id,
-        document_type: documentType,
-        file_path: path,
-        status: 'pending_review',
-        extension_request_id: extensionRequestId || null,
-      })
-      .select()
-      .single();
-
-    if (error) {
-      notify(error.message);
-      return;
-    }
-
-    const nextDocuments = [data, ...documents];
-    setDocuments(nextDocuments);
-    await syncRentalDocumentReviewStatus(rental, nextDocuments);
-    await maybeMarkReadyForPickup(rental, nextDocuments);
-    notify(`${documentTypeLabel(documentType)} uploaded.`);
-
-    if (wizardOpen && documentType === 'license' && wizardStep === 3) {
-      setWizardStep(4);
-    } else if (wizardOpen && documentType === 'insurance' && wizardStep === 4) {
-      setWizardStep(5);
-    }
-      if (event.target) event.target.value = '';
+      notify(`${documentTypeLabel(documentType)} ${existingDocument ? 'replaced' : 'uploaded'}.`, 'success');
+      if (wizardOpen && documentType === 'license' && wizardStep === 3) setWizardStep(4);
+      if (wizardOpen && documentType === 'insurance' && wizardStep === 4) setWizardStep(5);
+    } catch (error) {
+      notify(error?.message || 'The upload could not be saved. Please retry.', 'error');
     } finally {
       setDocumentUploadBusy((current) => ({ ...current, [uploadBusyKey]: false }));
     }
@@ -2257,17 +2228,21 @@ function loadSavedBookingFromWebsite() {
     }
     const busyKey = extensionRequestId ? 'extensionInsurance' : 'insurance';
     const uploadedPaths = [];
+    const totalBytes = items.reduce((sum, { file }) => sum + file.size, 0);
+    let sentBytes = 0;
+    reportUpload(busyKey, 0, totalBytes);
     setDocumentUploadBusy((current) => ({ ...current, [busyKey]: true }));
     try {
       const rental = currentRental || (await createReservationIfNeeded());
       if (!rental?.id) return false;
+      const token = await uploadAccessToken();
       const packetId = crypto.randomUUID();
       const rows = [];
       for (const [index, item] of items.entries()) {
         const safeName = item.file.name.replace(/[^a-zA-Z0-9._-]/g, '-');
         const path = `${session.user.id}/insurance/${packetId}/${Date.now()}-${index}-${safeName}`;
-        const { error: uploadError } = await supabase.storage.from('rental-documents').upload(path, item.file, { upsert: false });
-        if (uploadError) throw uploadError;
+        await transferRentalDocument(path, item.file, token, (bytes) => reportUpload(busyKey, sentBytes + bytes, totalBytes));
+        sentBytes += item.file.size;
         uploadedPaths.push(path);
         rows.push({
           user_id: session.user.id,
@@ -2280,10 +2255,11 @@ function loadSavedBookingFromWebsite() {
           insurance_coverage_type: item.coverageType,
         });
       }
+      // A lost database response may still have committed. Never delete files once saving starts.
+      uploadedPaths.length = 0;
       const { data, error } = await supabase.from('rental_documents').insert(rows).select();
       if (error) throw error;
-      const nextDocuments = [...(data || []), ...documents];
-      setDocuments(nextDocuments);
+      const nextDocuments = recordDocumentRows(data);
       await syncRentalDocumentReviewStatus(rental, nextDocuments);
       await maybeMarkReadyForPickup(rental, nextDocuments);
       notify(`${extensionRequestId ? 'Extension insurance' : 'Insurance'} packet uploaded with ${rows.length} ${rows.length === 1 ? 'file' : 'files'}.`, 'success');
@@ -3465,6 +3441,7 @@ function loadSavedBookingFromWebsite() {
           refreshIdentityVerification={refreshIdentityVerification}
           uploadDocument={uploadDocument}
           uploadInsurancePacket={uploadInsurancePacket}
+          uploadProgress={uploadProgress}
           documentUploadBusy={documentUploadBusy}
           licenseUploaded={licenseUploaded}
           insuranceUploaded={insuranceUploaded}
@@ -4124,6 +4101,7 @@ function loadSavedBookingFromWebsite() {
           refreshIdentityVerification={refreshIdentityVerification}
           uploadDocument={uploadDocument}
           uploadInsurancePacket={uploadInsurancePacket}
+          uploadProgress={uploadProgress}
           documentUploadBusy={documentUploadBusy}
           licenseUploaded={licenseUploaded}
           insuranceUploaded={insuranceUploaded}
@@ -4358,6 +4336,7 @@ function WizardModal({
   refreshIdentityVerification,
   uploadDocument,
   uploadInsurancePacket,
+  uploadProgress,
   documentUploadBusy,
   licenseUploaded,
   insuranceUploaded,
@@ -4747,29 +4726,9 @@ function WizardModal({
                   ? 'Your driver license is already on file for future rentals. Replace it here if Rent Me CT asks for a new copy.'
                   : 'Upload a clear driver license image or PDF once. Rent Me CT can reuse it for returning rentals.'}
               </p>
-              {licenseUploaded ? (
-                <div className="wizard-upload-complete">
-                  <CheckCircle2 size={20} />
-                  <div>
-                    <strong>Driver license uploaded</strong>
-                    <span>It is on file. Upload insurance next if this rental still needs it.</span>
-                  </div>
-                </div>
-              ) : (
-                <label className={`secondary-btn ${documentUploadBusy?.license ? 'is-busy' : ''}`}>
-                  {documentUploadBusy?.license ? 'Uploading license…' : 'Upload Driver License'}
-                  <input
-                    type="file"
-                    accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp"
-                    onChange={(e) => {
-                      setWizardReminder(null);
-                      uploadDocument(e, 'license');
-                    }}
-                    disabled={Boolean(documentUploadBusy?.license)}
-                    style={{ display: 'none' }}
-                  />
-                </label>
-              )}
+              <PreviewUploadCard title="Driver license" text="PDF, JPEG, PNG, or WebP up to 10 MB." complete={licenseUploaded}
+                busy={Boolean(documentUploadBusy.license)} progress={uploadProgress.license}
+                onUpload={(event) => { setWizardReminder(null); uploadDocument(event, 'license'); }} />
             </div>
           )}
 
@@ -4780,21 +4739,8 @@ function WizardModal({
                   ? 'Insurance is uploaded for this rental. Rent Me CT will review it before vehicle release.'
                   : 'Upload your insurance declaration page showing the policyholder, active dates, and coverage. Other insurance documents will be rejected.'}
               </p>
-              {insuranceUploaded ? (
-                <div className="wizard-upload-complete">
-                  <CheckCircle2 size={20} />
-                  <div>
-                    <strong>Insurance uploaded</strong>
-                    <span>This guided step is complete.</span>
-                  </div>
-                </div>
-              ) : <InsurancePacketUploader
-                busy={Boolean(documentUploadBusy?.insurance)}
-                onUpload={async (items) => {
-                  setWizardReminder(null);
-                  return uploadInsurancePacket(items);
-                }}
-              />}
+              <InsurancePacketUploader checkout saved={insuranceUploaded} busy={Boolean(documentUploadBusy.insurance)}
+                progress={uploadProgress.insurance} onUpload={(items) => { setWizardReminder(null); return uploadInsurancePacket(items); }} />
             </div>
           )}
         </div>
@@ -5088,14 +5034,17 @@ function InsuranceOptionsPanel({ insuranceCoverage, setInsuranceCoverage }) {
   </div>;
 }
 
-function InsurancePacketUploader({ title = 'Insurance packet', busy = false, compact = false, submitLabel = 'Upload Insurance Packet', onUpload }) {
+function InsurancePacketUploader({ title = 'Insurance packet', busy = false, compact = false, submitLabel = 'Upload Insurance Packet', onUpload, checkout = false, saved = false, progress = 0 }) {
   const [items, setItems] = useState([]);
   function chooseFiles(event) {
     const files = Array.from(event.target.files || []);
-    setItems(files.map((file, index) => ({
-      file,
-      coverageType: files.length === 1 ? 'combined' : index === 0 ? 'liability' : index === 1 ? 'collision' : 'other',
-    })));
+    setItems((current) => {
+      const added = files.filter((file) => !current.some((item) => item.file.name === file.name && item.file.size === file.size && item.file.lastModified === file.lastModified));
+      return [...current, ...added.map((file, index) => ({
+        file,
+        coverageType: current.length ? 'other' : added.length === 1 ? 'combined' : index === 0 ? 'liability' : index === 1 ? 'collision' : 'other',
+      }))];
+    });
     event.target.value = '';
   }
   function updateCoverage(index, coverageType) {
@@ -5107,19 +5056,21 @@ function InsurancePacketUploader({ title = 'Insurance packet', busy = false, com
     if (uploaded) setItems([]);
   }
   const complete = insurancePacketItemsComplete(items);
-  return <div className={`insurance-packet-uploader ${compact ? 'compact' : ''}`}>
+  return <div className={`insurance-packet-uploader ${compact ? 'compact' : ''} ${checkout ? 'checkout-packet' : ''}`}>
+    {checkout ? <PreviewUploadCard title={title} text="Choose one combined policy or separate liability and collision files. Up to 10 MB per file." complete={saved} busy={busy} progress={progress} multiple pending={items.length > 0} onUpload={chooseFiles} /> : <>
     {!compact && <div className="insurance-packet-heading"><ShieldCheck size={19}/><div><strong>{title}</strong><span>Upload one combined policy file, or separate liability and collision files.</span></div></div>}
-    <label className="secondary-btn insurance-packet-file-picker"><Upload size={16}/> {items.length ? 'Choose Different Files' : 'Choose Insurance Files'}<input type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp" disabled={busy} onChange={chooseFiles} hidden/></label>
+    <label className="secondary-btn insurance-packet-file-picker"><Upload size={16}/> {items.length ? 'Add more files' : 'Choose Insurance Files'}<input type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp" disabled={busy} onChange={chooseFiles} hidden/></label></>}
     {items.length > 0 && <div className="insurance-packet-files">
-      {items.map((item, index) => <label key={`${item.file.name}-${item.file.lastModified}-${index}`}>
+      {items.map((item, index) => <div className="packet-file-row" key={`${item.file.name}-${item.file.lastModified}-${index}`}>
         <span title={item.file.name}>{item.file.name}</span>
-        <select value={item.coverageType} onChange={(event) => updateCoverage(index, event.target.value)} disabled={busy}>
+        <select aria-label={`Coverage for ${item.file.name}`} value={item.coverageType} onChange={(event) => updateCoverage(index, event.target.value)} disabled={busy}>
           <option value="combined">Combined liability + collision</option>
           <option value="liability">Liability</option>
           <option value="collision">Collision</option>
           <option value="other">Supporting document</option>
         </select>
-      </label>)}
+        <button type="button" className="link-btn" aria-label={`Remove ${item.file.name}`} disabled={busy} onClick={() => setItems((current) => current.filter((_, i) => i !== index))}>Remove</button>
+      </div>)}
     </div>}
     {items.length > 0 && <small className={complete ? 'insurance-packet-ready' : 'form-error'}>{complete ? 'Packet includes the required liability and collision coverage files.' : 'Label one file as combined coverage, or label separate liability and collision files.'}</small>}
     {items.length > 0 && <button type="button" className="primary-btn" disabled={busy || !complete} onClick={submit}>{busy ? 'Uploading packet…' : submitLabel}</button>}
@@ -5751,6 +5702,7 @@ function PreviewCheckout({
   refreshIdentityVerification,
   uploadDocument,
   uploadInsurancePacket,
+  uploadProgress,
   documentUploadBusy,
   licenseUploaded,
   insuranceUploaded,
@@ -5792,10 +5744,13 @@ function PreviewCheckout({
   const adminManagedBooking = Boolean(adminBookingHandoff?.rental_id);
   const returningAdminPath = adminBookingHandoff?.customer_path === 'returning';
 
+  const previousDocumentsComplete = useRef(false);
   useEffect(() => {
+    const finishedDocuments = documentsComplete && !previousDocumentsComplete.current;
+    previousDocumentsComplete.current = documentsComplete;
     if (paymentPaid) return;
     if (activeSection === 'identity' && identityVerified) setActiveSection('documents');
-    if (activeSection === 'documents' && documentsComplete) setActiveSection('agreement');
+    if (activeSection === 'documents' && finishedDocuments) setActiveSection('agreement');
     if (activeSection === 'agreement' && agreementSigned) setActiveSection('payment');
   }, [activeSection, identityVerified, documentsComplete, agreementSigned, paymentPaid, setActiveSection]);
 
@@ -5944,12 +5899,8 @@ function PreviewCheckout({
 
           <PreviewCheckoutSection sectionKey="documents" number="3" title="Driver documents" summary={documentsComplete ? `${licenseUploaded && returningAdminPath ? 'Saved license reused' : 'License uploaded'} • Insurance uploaded` : `${licenseUploaded ? (returningAdminPath ? 'Saved license reused' : 'License uploaded') : 'License required'} • ${insuranceUploaded ? 'Insurance uploaded' : 'Insurance required'}`} completed={documentsComplete} open={activeSection === 'documents'} onOpen={() => setActiveSection('documents')}>
             <div className="preview-upload-grid">
-              <PreviewUploadCard title="Driver license" text="PDF, JPEG, PNG, or WebP up to 10 MB. Reused for future rentals." complete={licenseUploaded} busy={Boolean(documentUploadBusy?.license)} onUpload={(event) => uploadDocument(event, 'license')} />
-              <div>
-                {insuranceUploaded
-                  ? <PreviewUploadCard title="Insurance packet" text="Liability and collision coverage files uploaded for this reservation." complete busy={false} onUpload={() => {}} />
-                  : <InsurancePacketUploader busy={Boolean(documentUploadBusy?.insurance)} onUpload={uploadInsurancePacket} />}
-              </div>
+              <PreviewUploadCard title="Driver license" text="PDF, JPEG, PNG, or WebP up to 10 MB. Reused for future rentals." complete={licenseUploaded} busy={Boolean(documentUploadBusy.license)} progress={uploadProgress.license} onUpload={(event) => uploadDocument(event, 'license')} />
+              <InsurancePacketUploader checkout saved={insuranceUploaded} busy={Boolean(documentUploadBusy.insurance)} progress={uploadProgress.insurance} onUpload={uploadInsurancePacket} />
             </div>
           </PreviewCheckoutSection>
 
@@ -6026,16 +5977,41 @@ function PreviewCheckoutSection({ sectionKey, number, title, summary, completed,
   );
 }
 
-function PreviewUploadCard({ title, text, complete, busy = false, onUpload }) {
-  return (
-    <label className={`preview-upload-card ${complete ? 'complete' : ''}`}>
-      {complete ? <CheckCircle2 size={25} /> : <Upload size={25} />}
-      <strong>{busy ? `Uploading ${title.toLowerCase()}…` : complete ? `${title} uploaded` : title}</strong>
-      <span>{complete ? 'Ready for review. Choose a file to replace it.' : text}</span>
-      <em>{busy ? 'Please wait…' : complete ? 'Replace file' : 'Choose file'}</em>
-      <input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp" onChange={onUpload} disabled={busy} />
-    </label>
-  );
+function PreviewUploadCard({ title, text, complete, busy = false, progress = 0, multiple = false, pending = false, onUpload }) {
+  const [showSources, setShowSources] = useState(false);
+  const files = useRef(null);
+  const photos = useRef(null);
+  const camera = useRef(null);
+  const uploaded = complete && !busy && !pending;
+  const progressText = progress === 100 ? '100% uploaded · Saving…' : `Uploading ${progress}%`;
+  function openFilePicker() {
+    if (window.matchMedia('(pointer: coarse), (max-width: 700px)').matches || navigator.maxTouchPoints > 1) {
+      setShowSources(true);
+    }
+    files.current.click();
+  }
+  function pick(event) {
+    if (!event.target.files?.length) return;
+    setShowSources(false);
+    onUpload(event);
+  }
+  return <div className="checkout-file-picker">
+    <button type="button" className={`preview-upload-card ${uploaded ? 'complete' : ''}`} onClick={openFilePicker} disabled={busy}
+      aria-label={`${uploaded ? 'Replace' : pending ? 'Add files to' : 'Upload'} ${title.toLowerCase()}`}>
+      {uploaded ? <CheckCircle2 size={25} aria-hidden="true" /> : <Upload size={25} aria-hidden="true" />}
+      <strong>{uploaded ? `${title} uploaded` : title}</strong>
+      <span>{uploaded ? 'Saved for review.' : text}</span>
+      {busy && <progress aria-label={`${title} upload progress`} value={progress} max="100" />}
+      <em role="status">{busy ? progressText : pending ? 'Add more files' : uploaded ? multiple ? 'Replace insurance files' : 'Replace license' : multiple ? 'Choose files' : 'Choose file'}</em>
+    </button>
+    {showSources && <div className="upload-source-options" role="group" aria-label={`Choose a source for ${title.toLowerCase()}`}>
+      <button type="button" onClick={() => photos.current.click()}>Photo library</button>
+      <button type="button" onClick={() => camera.current.click()}>Take a photo</button>
+    </div>}
+    <input type="file" hidden ref={files} aria-label={title} multiple={multiple} accept="image/*,application/pdf" onChange={pick} disabled={busy} />
+    <input type="file" hidden ref={photos} aria-label={`${title} photos`} multiple={multiple} accept="image/jpeg,image/png,image/webp" onChange={pick} disabled={busy} />
+    <input type="file" hidden ref={camera} aria-label={`${title} camera`} accept="image/jpeg" capture="environment" onChange={pick} disabled={busy} />
+  </div>;
 }
 
 function Under25PricingNotice({ rental, estimate, total }) {
