@@ -224,7 +224,8 @@ function App() {
   const [pendingVehicleId, setPendingVehicleId] = useState('');
   const [pendingBookingId, setPendingBookingId] = useState('');
   const [checkoutExpiresAt, setCheckoutExpiresAt] = useState('');
-  const [checkoutIntent, setCheckoutIntent] = useState(!merchantDocumentsRoute && Boolean(adminBookingToken || guidedAdminRentalId));
+  const [checkoutIntent, setCheckoutIntent] = useState(!merchantDocumentsRoute && Boolean(adminBookingToken || guidedAdminRentalId ||
+    (cars2BookingHandoff && bookingPreviewCheckoutMode && (returningFromStripeIdentity || returningFromStripePayment))));
   const [checkoutWizardStarted, setCheckoutWizardStarted] = useState(false);
   const [previewPage, setPreviewPage] = useState(() => cars2BookingHandoff ? 'checkout' : 'details');
   const [previewCheckoutSection, setPreviewCheckoutSection] = useState('contact');
@@ -382,7 +383,7 @@ function App() {
         notify('Stripe received your identity check and is still reviewing it. This page will show VERIFIED when it is approved.');
         return;
       }
-      notify('Identity was not verified. Open the identity step to see the status and retry with Stripe.', 'error');
+      // The open Identity section shows the provider's reason and the relevant next action.
     });
   }, [portalDataReady, session?.access_token, bookingPreviewCheckoutMode]);
 
@@ -395,6 +396,7 @@ function App() {
       const url = new URL(window.location.href);
       url.searchParams.delete('payment');
       url.searchParams.delete('session_id');
+      if (!billingLink) url.searchParams.delete('extension');
       window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
     };
 
@@ -442,14 +444,15 @@ function App() {
 
         if (!response.ok || data?.error) {
           stripeReturnHandledRef.current = false;
-          if (billingLink) setBalanceConfirmationFailed(true);
+          setBalanceConfirmationFailed(true);
           notify(data?.error || 'Stripe received the payment, but the booking could not be confirmed yet. Do not pay again; contact Rent Me CT.', 'error');
           return;
         }
 
         await reconcilePaymentTarget(data?.targetType, data?.targetId, session.user.id);
         setCheckoutExpiresAt(null);
-        setCheckoutIntent(false);
+        const showBookingConfirmation = bookingPreviewCheckoutMode && !billingLink && data?.targetType === 'rental';
+        setCheckoutIntent(showBookingConfirmation);
         const extensionPaymentConfirmed = data?.targetType === 'extension' || (!billingLink && confirmingExtensionPayment);
         setStatementRevision(value => value + 1);
         setActiveTab(extensionPaymentConfirmed ? 'overview' : 'payment');
@@ -460,7 +463,7 @@ function App() {
           : billingLink ? 'Payment confirmed. Your balance has been updated.' : 'Payment confirmed. Your rental is recorded and ready for Rent Me CT review.', 'success');
       } catch (error) {
         stripeReturnHandledRef.current = false;
-        if (billingLink) setBalanceConfirmationFailed(true);
+        setBalanceConfirmationFailed(true);
         notify('Stripe received the payment, but the booking confirmation could not reconnect. Do not pay again; refresh or contact Rent Me CT.', 'error');
       } finally {
         setPaymentSaving(false);
@@ -1024,6 +1027,13 @@ function App() {
     });
     return () => { active = false; };
   }, [currentRental?.id, currentRental?.merchant_id, currentRental?.updated_at]);
+  useEffect(() => {
+    if (identityStatus !== 'processing' || identitySaving || checkoutExpired || !portalDataReady || (!checkoutIntent && !wizardOpen)) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void callStripeIdentity('get_identity_verification', false);
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, [identityStatus, identitySaving, checkoutExpired, portalDataReady, checkoutIntent, wizardOpen]);
   const returnCountdown = getReturnCountdown(currentRental?.return_date, currentRental?.return_time, now);
   const returnConfirmationSent = Boolean(
     currentRental?.status === 'return_initiated' ||
@@ -1077,7 +1087,7 @@ function App() {
   const allGuidedStepsComplete = Boolean(contactStepCompleted && vehicleStepCompleted && identityVerified && licenseUploaded && insuranceUploaded && agreementSigned && paymentPaid);
 
   useEffect(() => {
-    if (!adminBookingClaimed || !portalDataReady || !currentRental?.id) return;
+    if (!(adminBookingClaimed || (cars2BookingHandoff && bookingPreviewCheckoutMode)) || !portalDataReady || !currentRental?.id) return;
     if (!contactStepCompleted) setPreviewCheckoutSection('contact');
     else if (!identityVerified) setPreviewCheckoutSection('identity');
     else if (!licenseUploaded || !insuranceUploaded) setPreviewCheckoutSection('documents');
@@ -1085,6 +1095,8 @@ function App() {
     else setPreviewCheckoutSection('payment');
   }, [
     adminBookingClaimed,
+    cars2BookingHandoff,
+    bookingPreviewCheckoutMode,
     portalDataReady,
     currentRental?.id,
     contactStepCompleted,
@@ -1099,7 +1111,8 @@ function App() {
     const url = new URL(window.location.href);
     const paymentReturn = url.searchParams.get('payment');
     const extensionPaymentReturnId = url.searchParams.get('extension');
-    if (!paymentReturn || billingLink) return undefined;
+    // A Checkout Session return retains its URL until confirm_checkout succeeds so a retry can reconcile it.
+    if (!paymentReturn || billingLink || stripeCheckoutSessionId) return undefined;
 
     paymentReturnHandledRef.current = true;
     url.searchParams.delete('payment');
@@ -2807,6 +2820,15 @@ function loadSavedBookingFromWebsite() {
     if (!session?.access_token || identitySaving) return null;
     setIdentitySaving(true);
     try {
+      const returnUrl = new URL(window.location.pathname, window.location.origin);
+      returnUrl.searchParams.set('identity', 'return');
+      if (bookingPreviewCheckoutMode) {
+        returnUrl.searchParams.set('preview', '1');
+        for (const key of ['booking', 'source', 'adminRental', 'adminPath']) {
+          const value = initialUrlParams.get(key);
+          if (value) returnUrl.searchParams.set(key, value);
+        }
+      }
       const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/stripe-web-hook`, {
         method: 'POST',
         headers: {
@@ -2816,7 +2838,7 @@ function loadSavedBookingFromWebsite() {
         },
         body: JSON.stringify({
           action,
-          returnUrl: `${window.location.origin}${window.location.pathname}?identity=return`,
+          returnUrl: returnUrl.toString(),
         }),
       });
       const data = await response.json().catch(() => null);
@@ -2824,16 +2846,21 @@ function loadSavedBookingFromWebsite() {
         notify(data?.error || `Stripe Identity could not be opened (${response.status}). Try again.`);
         return null;
       }
+      let errorCode = data.errorCode || null;
+      if (!errorCode && data.status === 'requires_input') {
+        const { data: saved } = await supabase.from('profiles').select('identity_verification_error_code').eq('id', session.user.id).single();
+        errorCode = saved?.identity_verification_error_code || null;
+      }
       setProfile((current) => current ? {
         ...current,
         identity_verification_status: data.status,
-        identity_verification_error_code: data.errorCode ?? current.identity_verification_error_code ?? null,
+        identity_verification_error_code: errorCode,
       } : current);
       if (data.verified) {
         notify('Stripe Identity verification is complete.', 'success');
         await loadPortalData(session.user.id, { silent: true });
-      } else if (data.status === 'processing') {
-        notify('Stripe is still checking your identity. Wait a moment, then select Refresh status.');
+      } else if (data.status === 'processing' && redirectToStripe) {
+        notify('Stripe is reviewing your submission. This page will check for updates.');
       } else if (redirectToStripe && data.url) {
         window.location.assign(data.url);
       }
@@ -2853,6 +2880,9 @@ function loadSavedBookingFromWebsite() {
   }
 
   function startIdentityVerification() {
+    if (['requires_input', 'canceled', 'redacted'].includes(identityStatus) || identityErrorCode === 'profile_details_changed') {
+      return callStripeIdentity('create_identity_verification', true);
+    }
     setIdentityNameConfirmationOpen(true);
     return Promise.resolve(null);
   }
@@ -2879,13 +2909,13 @@ function loadSavedBookingFromWebsite() {
       if (!data) return;
       if (data.verified) notify('VERIFIED — Stripe successfully confirmed your identity.', 'success');
       else if (data.status === 'processing') notify('PROCESSING — Stripe received your submission and is still reviewing it.');
-      else notify('NOT VERIFIED — Stripe needs you to retry the identity check.', 'error');
+
     });
     return result;
   }
 
   async function startStripeCheckout() {
-    if (paymentSaving) return;
+    if (paymentSaving || balanceConfirmationFailed) return;
 
     setPaymentSaving(true);
     const targetExtension = approvedUnpaidExtension;
@@ -3383,6 +3413,13 @@ function loadSavedBookingFromWebsite() {
   }
 
   if (!billingLink && bookingPreviewCheckoutMode && checkoutIntent && !previewPortalOpen) {
+    if (balanceConfirmationFailed) {
+      return <main className="preview-expired-screen" role="alert">
+        <h1>Checking your payment</h1>
+        <p>Your payment status is still being confirmed. Check its status before paying again.</p>
+        <button className="primary-btn" onClick={() => window.location.reload()}>Check payment status</button>
+      </main>;
+    }
     return (
       <>
         {notice && !activeRentalConflict && (
@@ -6240,19 +6277,16 @@ function identityMatchResults(status, errorCode) {
   const code = String(errorCode || '').toLowerCase();
   if (status === 'verified') {
     return [
-      { label: 'Legal name', result: 'Match confirmed', matched: true },
-      { label: 'Date of birth', result: 'Match confirmed', matched: true },
+      { label: 'Identity check', result: 'Verified', matched: true },
     ];
   }
   if (code === 'name_mismatch') {
     return [
       { label: 'Legal name', result: 'Does not match', matched: false },
-      { label: 'Date of birth', result: 'Match confirmed', matched: true },
     ];
   }
   if (code === 'date_of_birth_mismatch') {
     return [
-      { label: 'Legal name', result: 'Match confirmed', matched: true },
       { label: 'Date of birth', result: 'Does not match', matched: false },
     ];
   }
@@ -6416,7 +6450,13 @@ function IdentityVerificationPanel({ status, verified, errorCode, saving, onStar
   const configurationRequired = status === 'configuration_required' || errorCode === 'identity_results_access_required';
   const matchResults = identityMatchResults(status, errorCode);
   const resultsUnavailable = errorCode === 'identity_results_access_required';
-  const correction = identityCorrectionGuidance(errorCode);
+  const closed = ['canceled', 'redacted'].includes(status);
+  const correction = configurationRequired || status === 'processing' || verified ? null :
+    identityCorrectionGuidance(errorCode) || (failed ? {
+      title: closed ? 'Your identity check was closed' : 'Stripe needs another identity check',
+      explanation: closed ? 'This session ended before your identity was approved.' : 'Stripe has not approved this submission or provided a more specific reason.',
+      fix: 'Select Retry Stripe Identity. Have your original, unexpired photo ID ready and follow the ID and selfie prompts. If you still need help, call the office.',
+    } : null);
   const normalizedErrorCode = String(errorCode || '').toLowerCase();
   const identityDetailsMismatch = ['name_mismatch', 'date_of_birth_mismatch', 'identity_details_mismatch'].includes(normalizedErrorCode);
   const correctionTarget = normalizedErrorCode === 'date_of_birth_mismatch'
@@ -6438,13 +6478,13 @@ function IdentityVerificationPanel({ status, verified, errorCode, saving, onStar
   return <div className={`identity-verification-panel ${verified ? 'verified' : status}`} role="status" aria-live="polite">
     {failed ? <AlertTriangle size={30} /> : verified ? <CheckCircle2 size={30} /> : <ShieldCheck size={30} />}
     <div>
-      <strong className="identity-status-title">{verified ? 'Identity verified' : status === 'processing' ? 'Stripe is checking your submission' : correction?.title || 'Verify your government ID and selfie'}</strong>
+      <strong className="identity-status-title">{verified ? 'Identity verified' : status === 'processing' ? 'Stripe is checking your submission' : configurationRequired ? 'Rent Me CT needs to check your verification' : correction?.title || 'Verify your government ID and selfie'}</strong>
       <span>{verified
         ? 'Identity verification is complete for this reservation. Required license and insurance documents must still be on file.'
         : configurationRequired
           ? 'This is a Rent Me CT secure-results configuration issue, not a failed customer verification. Do not upload your ID or selfie again. Your completed Stripe session is saved.'
         : status === 'processing'
-          ? 'Most checks finish quickly. Use refresh if this page does not update automatically.'
+          ? 'Keep this page open. We’ll check for a result automatically. You can also refresh the status below.'
           : correction?.explanation || 'You will continue to Stripe’s secure hosted verification. Stripe captures the ID and selfie; do not email these images to us.'}</span>
       {matchResults.length > 0 && <div className="identity-match-results" aria-label="Stripe Identity comparison results">
         {matchResults.map((item) => <span className={item.matched ? 'matched' : 'mismatch'} key={item.label}>
@@ -6458,6 +6498,7 @@ function IdentityVerificationPanel({ status, verified, errorCode, saving, onStar
         {correction.preservesContact && <small>Your verified email stays verified. Your phone also stays verified as long as you do not change the phone number.</small>}
         {correction.action && onEditProfile && <button type="button" className="identity-correction-button" onClick={() => onEditProfile(correctionTarget)}>{correction.action}</button>}
       </div>}
+      {(configurationRequired || failed) && <a href="tel:+18605586031">Call Rent Me CT for help</a>}
       {resultsUnavailable && <span className="identity-results-warning" role="alert">Stripe received your submission, but Rent Me CT could not securely retrieve the comparison results. You do not need to resubmit unless we contact you.</span>}
       <small>This identity check does not replace Rent Me CT’s separate driver-license validity and insurance review.</small>
       <div className="identity-verification-actions">
