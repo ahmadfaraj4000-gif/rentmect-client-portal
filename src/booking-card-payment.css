@@ -58,5 +58,9 @@
 .coverage-choice span { display:grid; gap:3px; }
 .coverage-choice strong { font-size:16px; }
 .coverage-choice small { color:#4c6054; }
-.coverage-dialog .coverage-combined { background:#173e2b; color:white; border-color:#173e2b; margin:18px 0 14px; }
-.coverage-combined small { color:#d4e5d8; }
+.coverage-dialog .coverage-choice { background:#fff; }
+.coverage-dialog .coverage-combined { border-width:2px; margin:18px 0 14px; }
+.coverage-dialog button:active, .coverage-dialog .coverage-choice[data-saving="true"] {
+  background:#000; border-color:#000; color:white; opacity:1;
+}
+.coverage-dialog button:active small, .coverage-dialog .coverage-choice[data-saving="true"] small { color:white; }

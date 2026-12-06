@@ -5081,7 +5081,8 @@ function InsuranceOptionsPanel({ insuranceCoverage, setInsuranceCoverage }) {
 function InsurancePacketUploader({ title='Insurance packet', busy=false, onUpload, checkout=false, packet, saved=false, progress=0 }) {
   const [files, setFiles] = useState([]);
   const [classified, setClassified] = useState([]);
-  const [saving, setSaving] = useState(false);
+  const [savingCoverage, setSavingCoverage] = useState('');
+  const saving = Boolean(savingCoverage);
   const [uploadError,setUploadError] = useState('');
   const lock = useRef(false);
   const dialog = useRef(null);
@@ -5109,12 +5110,12 @@ function InsurancePacketUploader({ title='Insurance packet', busy=false, onUploa
     if (next.length < files.length) { setClassified(next); return; }
     lock.current = true;
     setUploadError('');
-    setSaving(true);
+    setSavingCoverage(coverageType);
     try {
       const result = await onUpload(next);
       if (result) { setPromptCoverage(result.missingCoverage || ''); setFiles([]); setClassified([]); }
       else setUploadError('Upload did not finish. Check the file and select its coverage to retry.');
-    } finally { lock.current=false; setSaving(false); }
+    } finally { lock.current=false; setSavingCoverage(''); }
   }
   const choices = [
     ['combined','Liability and collision','Both coverages appear in this file.',ShieldCheck],
@@ -5138,7 +5139,7 @@ function InsurancePacketUploader({ title='Insurance packet', busy=false, onUploa
         <div className="coverage-heading"><ShieldCheck aria-hidden="true"/><button type="button" disabled={saving} aria-label="Close coverage choices" onClick={() => setFiles([])}><X size={20}/></button></div>
         <h2>What does this file cover?</h2><p>{file.name}{files.length>1 && ' · '+(classified.length+1)+' of '+files.length}</p>
         {choices.map(([value,label,detail,Icon]) => <button type="button" key={value} className={'coverage-choice coverage-'+value}
-          disabled={saving} onClick={() => choose(value)}><Icon size={22} aria-hidden="true"/><span><strong>{label}</strong><small>{detail}</small></span></button>)}
+          data-saving={savingCoverage === value} disabled={saving} onClick={() => choose(value)}><Icon size={22} aria-hidden="true"/><span><strong>{label}</strong><small>{detail}</small></span></button>)}
         {uploadError && <p role="alert">{uploadError}</p>}
         {saving && <p role="status">Uploading insurance… {progress}%</p>}
       </>}
