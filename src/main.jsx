@@ -2842,6 +2842,9 @@ function loadSavedBookingFromWebsite() {
           if (value) returnUrl.searchParams.set(key, value);
         }
       }
+      const preparePayment = action === 'create_identity_verification' && redirectToStripe &&
+        bookingPreviewCheckoutMode && cars2BookingHandoff && !adminBookingRentalId && currentRental?.id;
+      if (preparePayment) preloadStripe();
       const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/stripe-web-hook`, {
         method: 'POST',
         headers: {
@@ -2851,6 +2854,7 @@ function loadSavedBookingFromWebsite() {
         },
         body: JSON.stringify({
           action,
+          ...(preparePayment ? {rentalId:currentRental.id, presentation:'inline'} : {}),
           returnUrl: returnUrl.toString(),
         }),
       });
@@ -3093,17 +3097,24 @@ function loadSavedBookingFromWebsite() {
     if (!currentRental?.id) return notify('Create the reservation before applying a discount code.');
     if (!code) return notify('Enter the discount code from the promotion.');
     setDiscountSaving(true);
-    const { data, error } = await supabase.rpc('apply_customer_discount_to_rental', {
-      p_rental_id: currentRental.id,
-      p_code: code,
-    });
-    setDiscountSaving(false);
-    if (error || !data) return notify(error?.message || 'That discount code could not be applied.');
+    let data;
+    try {
+      const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/stripe-web-hook`, {
+        method:'POST', headers:{'Content-Type':'application/json',apikey:import.meta.env.VITE_SUPABASE_ANON_KEY,Authorization:`Bearer ${session.access_token}`},
+        body:JSON.stringify({action:'apply_booking_discount',rentalId:currentRental.id,discountCode:code}),
+      });
+      data = await response.json();
+      if (!response.ok || !data?.id) throw Error(data?.error || 'That discount code could not be applied.');
+    } catch (error) {
+      notify(error.message);
+      return {error:error.message};
+    } finally { setDiscountSaving(false); }
     setRentals((current) => current.map((rental) =>
       rental.id === data.id ? { ...rental, ...data, vehicles: rental.vehicles } : rental
     ));
     setDiscountInput('');
     notify(`${data.discount_code} applied. You saved ${money(data.discount_amount)}.`, 'success');
+    return {rental:data};
   }
 
   async function nextWizardStep(options = {}) {
@@ -5832,10 +5843,10 @@ function PreviewCheckout({
     setPaymentPage(false);
     setActiveSection('payment');
   }
-  const paymentKey = currentRental?.id + ':' + total;
+  const paymentKey = [currentRental?.id,total,currentRental?.discount_code].join(':');
   useEffect(() => {
-    if (inlinePayment && activeSection === 'payment' && agreementSigned) preloadStripe();
-  }, [inlinePayment, activeSection, agreementSigned]);
+    if (inlinePayment && (identityVerified || agreementSigned)) preloadStripe();
+  }, [inlinePayment, identityVerified, agreementSigned]);
   function openPayment() {
     if (paymentSaving || openingPayment.current) return;
     openingPayment.current = true;
@@ -5846,7 +5857,10 @@ function PreviewCheckout({
     setPaymentRequest({key:paymentKey,result});
   }
   useEffect(() => {
-    if (paymentPage && paymentRequest && paymentRequest.key !== paymentKey) backToReview();
+    if (paymentPage && paymentRequest && paymentRequest.key !== paymentKey) {
+      if (inlinePayment) openPayment();
+      else backToReview();
+    }
     else if (paymentPage && !paymentRequest && inlinePayment && documentsComplete && contactStepCompleted &&
       identityVerified && agreementSigned && !checkoutExpired && !paymentPaid && currentRental?.id) openPayment();
   }, [paymentPage, paymentRequest, inlinePayment, documentsComplete, contactStepCompleted, identityVerified,
@@ -5923,7 +5937,9 @@ function PreviewCheckout({
   if (paymentPage && paymentRequest?.key === paymentKey && inlinePayment) {
     return <main className="final-payment-page">
       <BookingCardPayment request={paymentRequest.result} onRetry={openPayment} onBack={backToReview}
-        logo={logoMobileUrl} email={userEmail} amount={amountDue}/>
+        logo={logoMobileUrl} email={userEmail} amount={amountDue} discountCode={currentRental?.discount_code}
+        discountAmount={currentRental?.discount_amount} discountInput={discountInput} setDiscountInput={setDiscountInput}
+        discountSaving={discountSaving} applyDiscount={applyCustomerDiscount}/>
     </main>;
   }
 

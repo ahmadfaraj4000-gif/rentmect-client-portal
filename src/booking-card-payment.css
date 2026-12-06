@@ -64,3 +64,12 @@
   background:#000; border-color:#000; color:white; opacity:1;
 }
 .coverage-dialog button:active small { color:white; }
+
+.final-discount {display:grid;gap:.4rem;margin:1rem 0;color:#202b26}
+.final-discount label,.payment-discount-result {font-weight:650}
+.final-discount > div,.payment-discount-result {display:flex;align-items:center;gap:.6rem}
+.final-discount input {min-width:0;flex:1;height:44px;border:1px solid #bdc9c2;border-radius:8px;padding:0 .75rem;font:inherit}
+.final-discount button {height:44px;border:0;border-radius:8px;padding:0 1.2rem;background:#123d2a;color:white;font:inherit;font-weight:650}
+.final-discount button:active {background:black}
+.final-discount button:disabled {opacity:.55}
+.payment-discount-result {justify-content:space-between;color:#123d2a}

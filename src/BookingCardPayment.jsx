@@ -37,9 +37,10 @@ function PaymentSkeleton() {
   </div>;
 }
 
-export function BookingCardPayment({request, onRetry, onBack, logo, email, amount}) {
+export function BookingCardPayment({request, onRetry, onBack, logo, email, amount, discountCode, discountAmount, discountInput, setDiscountInput, discountSaving, applyDiscount}) {
   const [phase,setPhase] = useState('loading');
   const [error,setError] = useState('');
+  const [discountError,setDiscountError] = useState('');
   const [session,setSession] = useState(null);
   const [complete,setComplete] = useState(false);
   const host = useRef(null);
@@ -108,11 +109,26 @@ export function BookingCardPayment({request, onRetry, onBack, logo, email, amoun
     <section className="booking-card-payment secure-payment-screen">
       <p className="payment-method-total">Total due <strong>{total}</strong></p>
       <p className="receipt-destination"><span>Receipt email</span><strong>{email}</strong></p>
+      {discountCode ? <p className="payment-discount-result"><span>{discountCode} applied</span><strong>−{dollars.format(discountAmount)}</strong></p> :
+        <form className="final-discount" onSubmit={async event => {
+          event.preventDefault();
+          if (phase !== 'ready' || discountSaving || !discountInput.trim()) return;
+          setDiscountError('');
+          const result = await applyDiscount();
+          if (result?.error) { setDiscountError(result.error); onRetry(); }
+        }}>
+          <label htmlFor="payment-discount-code">Discount code</label>
+          <div><input id="payment-discount-code" autoCapitalize="characters" autoComplete="off" maxLength={24}
+            value={discountInput || ''} disabled={discountSaving || phase==='confirming'}
+            onChange={event => {setDiscountError(''); setDiscountInput(event.target.value.toUpperCase().replace(/[^A-Z0-9-]/g,''));}}/>
+            <button disabled={!discountInput?.trim() || discountSaving || phase!=='ready'}>{discountSaving ? 'Applying…' : 'Apply'}</button></div>
+          {discountError && <p role="alert">{discountError}</p>}
+        </form>}
       {phase==='loading' && <PaymentSkeleton/>}
       <div ref={host} className="booking-card-host" data-ready={phase==='ready' || phase==='confirming'}/>
       {error && <p role="alert">{error}</p>}
       {phase==='failed' ? <button type="button" className="preview-secondary-button" onClick={onRetry}>Retry payment methods</button> :
-        <button type="button" className="preview-primary-button preview-pay-button" disabled={phase!=='ready' || !complete} onClick={pay}>
+        <button type="button" className="preview-primary-button preview-pay-button" disabled={phase!=='ready' || !complete || discountSaving || Boolean(discountInput?.trim() && !discountCode)} onClick={pay}>
           <LockKeyhole size={17}/>{phase==='confirming' ? 'Confirming payment…' : 'Pay '+total+' & book trip'}
         </button>}
     </section>
