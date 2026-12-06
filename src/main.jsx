@@ -1,4 +1,4 @@
-import { BookingCardPayment } from './BookingCardPayment.jsx';
+import { BookingCardPayment, preloadStripe } from './BookingCardPayment.jsx';
 import { transferRentalDocument } from './documentTransfer.js';
 import { agreementCopy, agreementMarkup, taxRateSuffix } from './agreementCopy.js';
 import { additionalChargeBalance } from './additionalChargeBalance.js';
@@ -25,6 +25,8 @@ import {
   FileSignature,
   FileText,
   MapPin,
+  Minus,
+  Plus,
   Phone,
   MessageCircle,
   ShieldCheck,
@@ -5040,19 +5042,31 @@ function InsuranceOptionsPanel({ insuranceCoverage, setInsuranceCoverage }) {
 
 function InsurancePacketUploader({ title = 'Insurance packet', busy = false, compact = false, submitLabel = 'Upload Insurance Packet', onUpload, checkout = false, saved = false, progress = 0 }) {
   const [items, setItems] = useState([]);
+  const [editing, setEditing] = useState(null);
+  const dialog = useRef(null);
+  const choices = [
+    ['collision', 'Collision', 'Damage to the rental vehicle'],
+    ['liability', 'Liability', 'Injury or damage to others'],
+    ['combined', 'Combined coverage', 'Both collision and liability in this file'],
+    ['other', 'Supporting document', 'Additional paperwork for your policy'],
+  ];
   function chooseFiles(event) {
-    const files = Array.from(event.target.files || []);
-    setItems((current) => {
-      const added = files.filter((file) => !current.some((item) => item.file.name === file.name && item.file.size === file.size && item.file.lastModified === file.lastModified));
-      return [...current, ...added.map((file, index) => ({
-        file,
-        coverageType: current.length ? 'other' : added.length === 1 ? 'combined' : index === 0 ? 'liability' : index === 1 ? 'collision' : 'other',
-      }))];
-    });
+    const added = Array.from(event.target.files || []).filter(file => !items.some(item =>
+      item.file.name === file.name && item.file.size === file.size && item.file.lastModified === file.lastModified));
+    if (added.length) {
+      setItems([...items, ...added.map(file => ({file, coverageType: ''}))]);
+      setEditing(added[0]);
+    }
     event.target.value = '';
   }
-  function updateCoverage(index, coverageType) {
-    setItems((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, coverageType } : item));
+  useEffect(() => {
+    if (editing && !dialog.current.open) dialog.current.showModal();
+    if (!editing && dialog.current.open) dialog.current.close();
+  }, [editing]);
+  function selectCoverage(coverageType) {
+    const updated = items.map(item => item.file === editing ? {...item, coverageType} : item);
+    setItems(updated);
+    setEditing(updated.find(item => !item.coverageType)?.file || null);
   }
   async function submit() {
     if (busy || !insurancePacketItemsComplete(items)) return;
@@ -5067,15 +5081,21 @@ function InsurancePacketUploader({ title = 'Insurance packet', busy = false, com
     {items.length > 0 && <div className="insurance-packet-files">
       {items.map((item, index) => <div className="packet-file-row" key={`${item.file.name}-${item.file.lastModified}-${index}`}>
         <span title={item.file.name}>{item.file.name}</span>
-        <select aria-label={`Coverage for ${item.file.name}`} value={item.coverageType} onChange={(event) => updateCoverage(index, event.target.value)} disabled={busy}>
-          <option value="combined">Combined liability + collision</option>
-          <option value="liability">Liability</option>
-          <option value="collision">Collision</option>
-          <option value="other">Supporting document</option>
-        </select>
+        <button type="button" className="coverage-edit" disabled={busy} onClick={() => setEditing(item.file)} aria-label={`Change coverage for ${item.file.name}`}>
+          {choices.find(([value]) => value === item.coverageType)?.[1] || 'Choose coverage'}
+        </button>
         <button type="button" className="link-btn" aria-label={`Remove ${item.file.name}`} disabled={busy} onClick={() => setItems((current) => current.filter((_, i) => i !== index))}>Remove</button>
       </div>)}
     </div>}
+    <dialog ref={dialog} className="coverage-dialog" aria-label="Choose insurance coverage" onCancel={() => setEditing(null)}>
+      {editing && <>
+        <div className="coverage-heading"><ShieldCheck aria-hidden="true"/><button type="button" aria-label="Close coverage choices" onClick={() => setEditing(null)}><X size={20}/></button></div>
+        <h2>What does this file cover?</h2><p>{editing.name}</p>
+        {choices.map(([value, label, detail]) => <button type="button" className="coverage-choice" key={value} onClick={() => selectCoverage(value)}>
+          <strong>{label}</strong><small>{detail}</small>
+        </button>)}
+      </>}
+    </dialog>
     {items.length > 0 && <small className={complete ? 'insurance-packet-ready' : 'form-error'}>{complete ? 'Packet includes the required liability and collision coverage files.' : 'Label one file as combined coverage, or label separate liability and collision files.'}</small>}
     {items.length > 0 && <button type="button" className="primary-btn" disabled={busy || !complete} onClick={submit}>{busy ? 'Uploading packet…' : submitLabel}</button>}
   </div>;
@@ -5750,6 +5770,22 @@ function PreviewCheckout({
   const adminManagedBooking = Boolean(adminBookingHandoff?.rental_id);
   const returningAdminPath = adminBookingHandoff?.customer_path === 'returning';
 
+  const inlinePayment = publicBooking && !adminManagedBooking && !paymentPartiallyPaid && !isBookingFlowTestVehicle(vehicle) && total > 0;
+  const [paymentRequest, setPaymentRequest] = useState(null);
+  const paymentKey = currentRental?.id + ':' + total;
+  useEffect(() => {
+    if (inlinePayment && activeSection === 'payment' && agreementSigned) preloadStripe();
+  }, [inlinePayment, activeSection, agreementSigned]);
+  function openPayment() {
+    if (paymentSaving) return;
+    const result = startStripeCheckout('inline').then(session => ({session}), error => ({error}));
+    setPaymentRequest({key: paymentKey, result});
+    setActiveSection('secure-payment');
+  }
+  useEffect(() => {
+    if (activeSection === 'secure-payment' && (!inlinePayment || paymentRequest?.key !== paymentKey)) setActiveSection('payment');
+  }, [activeSection, inlinePayment, paymentKey, paymentRequest, setActiveSection]);
+
   const previousDocumentsComplete = useRef(false);
   useEffect(() => {
     const finishedDocuments = documentsComplete && !previousDocumentsComplete.current;
@@ -5823,6 +5859,9 @@ function PreviewCheckout({
       <PreviewTopbar />
       <main className="preview-checkout-layout">
         <section className="preview-checkout-column">
+          {activeSection === 'secure-payment' && paymentRequest?.key === paymentKey && inlinePayment ? (
+            <BookingCardPayment request={paymentRequest.result} onRetry={openPayment} onBack={() => setActiveSection('payment')} />
+          ) : <>
           <div className="preview-page-heading preview-signed-in-heading">
             <div>
               <p className="eyebrow">Verify & pay</p>
@@ -5925,7 +5964,7 @@ function PreviewCheckout({
                 <strong>−{money(currentRental.discount_amount)}</strong>
               </div>
             ) : (
-              <details className="booking-promo"><summary>Add a promo code</summary>
+              <details className="booking-promo"><summary><Tag size={15}/> Add a promo code</summary>
               <div className="preview-discount-entry">
                 <label htmlFor="previewDiscountCode">Promotion or discount code</label>
                 <div>
@@ -5961,13 +6000,14 @@ function PreviewCheckout({
               {paymentPartiallyPaid && <div className="discount-row"><span>Payments already received</span><strong>−{money(netRentalPaid)}</strong></div>}
               <div className="preview-payment-total"><span>{paymentPartiallyPaid ? 'Remaining rental balance' : 'Total due today'}</span><strong>{money(amountDue)}</strong></div>
             </div>
-            {publicBooking && !adminManagedBooking && !paymentPartiallyPaid && !isBookingFlowTestVehicle(vehicle) && total>0
-              ? <BookingCardPayment key={currentRental?.id+':'+total} start={startStripeCheckout} disabled={!agreementSigned || checkoutExpired || discountSaving}/>
+            {inlinePayment
+              ? <button type="button" className="preview-primary-button preview-pay-button" disabled={paymentSaving || !agreementSigned || checkoutExpired || discountSaving} onClick={openPayment}><CreditCard size={18}/> Continue to secure payment</button>
               : <>
             <p className="preview-security-note"><ShieldCheck size={16} /> {isBookingFlowTestVehicle(vehicle) ? 'Internal test checkout records no charge and can never be used for a real vehicle.' : paymentPartiallyPaid ? 'Your previous payment and deposit remain credited. Stripe will collect only this revised-rental balance.' : 'Payment opens Stripe’s secure hosted checkout after every verification step is complete.'}</p>
             <button className="preview-primary-button preview-pay-button" type="button" onClick={startStripeCheckout} disabled={paymentSaving || !agreementSigned || checkoutExpired}>{paymentSaving ? 'Completing…' : isBookingFlowTestVehicle(vehicle) ? 'Complete no-charge test booking' : paymentPartiallyPaid ? `Pay remaining ${money(amountDue)}` : `Pay ${money(total)} & book trip`} <ChevronRight size={18} /></button>
               </>}
           </PreviewCheckoutSection>
+          </>}
         </section>
 
         <PreviewTripSummary taxRate={currentRental ? currentRental.contract_sales_tax_rate : estimate?.taxRate} tourism={Number(currentRental?.tourism_surcharge ?? estimate?.tourism ?? 0)} reservationForm={reservationForm} rentalTotal={rentalTotal} serviceFeeTotal={serviceFeeTotal} taxAmount={taxAmount} securityDeposit={securityDeposit} depositWaived={depositWaived} total={total} secondsRemaining={checkoutSecondsRemaining} expired={checkoutExpired} vehicle={vehicle} under25={Boolean(currentRental?.under_25_deposit_adjustment_type || estimate?.under25)} />
@@ -5982,7 +6022,7 @@ function PreviewCheckoutSection({ sectionKey, number, title, summary, completed,
       <button className="preview-checkout-section-header" type="button" onClick={onOpen} aria-expanded={open}>
         <span className="preview-section-number">{completed ? <CheckCircle2 size={18} /> : number}</span>
         <span><strong>{title}</strong><small>{summary}</small></span>
-        <ChevronRight className="preview-section-chevron" size={20} />
+        <span className="checkout-section-toggle" aria-hidden="true">{open ? <Minus size={16}/> : <Plus size={16}/>}</span>
       </button>
       {open && <div className="preview-checkout-section-body">{children}</div>}
     </section>
@@ -7055,6 +7095,7 @@ function latestDocument(documents, type) {
 }
 
 function insurancePacketItemsComplete(items = []) {
+  if (items.some(item => !item.coverageType)) return false;
   const coverage = new Set(items.map((item) => item.coverageType));
   return coverage.has('combined') || (coverage.has('liability') && coverage.has('collision'));
 }
