@@ -149,7 +149,7 @@ export function getExtensionWorkflowStage({
 }) {
   if (approvedExtension) return 'payment';
   if (pendingExtension) {
-    if (!insuranceDocument || insuranceDocument.status === 'rejected') return 'insurance';
+    if (!insuranceDocument || insuranceDocument.coverageComplete === false || insuranceDocument.status === 'rejected') return 'insurance';
     if (insuranceDocument.status !== 'approved') return 'insurance_review';
     return 'admin_review';
   }

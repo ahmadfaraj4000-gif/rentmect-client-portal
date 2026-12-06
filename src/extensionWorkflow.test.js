@@ -41,6 +41,7 @@ test('workflow exposes one current stage', () => {
   assert.equal(getExtensionWorkflowStage({ choice: 'extend' }), 'details');
   assert.equal(getExtensionWorkflowStage({ choice: 'extend', preview: {} }), 'quote');
   assert.equal(getExtensionWorkflowStage({ pendingExtension: {}, insuranceDocument: null }), 'insurance');
+  assert.equal(getExtensionWorkflowStage({ pendingExtension: {}, insuranceDocument: { status: 'pending_review', coverageComplete: false } }), 'insurance');
   assert.equal(getExtensionWorkflowStage({ pendingExtension: {}, insuranceDocument: { status: 'pending_review' } }), 'insurance_review');
   assert.equal(getExtensionWorkflowStage({ pendingExtension: {}, insuranceDocument: { status: 'approved' } }), 'admin_review');
   assert.equal(getExtensionWorkflowStage({ approvedExtension: {} }), 'payment');
