@@ -2047,6 +2047,7 @@ summary:focus-visible {
   display: grid !important;
   gap: 12px;
   align-items: start;
+  justify-content: stretch;
   border: 0 !important;
   border-top: 1px solid rgba(35, 75, 48, .14) !important;
   border-radius: 0 !important;
@@ -2054,7 +2055,7 @@ summary:focus-visible {
   background: transparent !important;
 }
 
-.extension-status-card .extension-insurance-step span {
+.extension-status-card .extension-insurance-step > div:first-child > span {
   color: #53635a !important;
   font-size: 13px !important;
 }
@@ -2611,3 +2612,8 @@ body:has(.customer-menu[open]) { overflow: hidden; }
     border-radius: 24px !important;
   }
 }
+
+.compact-document-upload { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; min-height: 46px; }
+.compact-document-upload svg { width: 18px; height: 18px; }
+.compact-document-upload progress { width: 48px; height: 6px; accent-color: white; }
+.compact-document-upload:active { background: black !important; color: white !important; }

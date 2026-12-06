@@ -3389,7 +3389,7 @@ function loadSavedBookingFromWebsite() {
         const {error}=await supabase.rpc('sync_customer_rental_document_review_status',{p_rental_id:documentRental.id});
         if(error)throw error;
       }}>
-      {licenseUploaded?<section className="panel"><h3>Driver’s license uploaded</h3><p>Your license is on file.</p></section>:<UploadCard title="Driver’s license" text="Upload a clear image or PDF of your driver’s license." icon={Upload} onUpload={event=>uploadDocument(event,'license')} busy={Boolean(documentUploadBusy.license)}/>}
+      {licenseUploaded?<section className="panel"><h3>Driver’s license uploaded</h3><p>Your license is on file.</p></section>:<UploadCard progress={uploadProgress.license} title="Driver’s license" text="Upload a clear image or PDF of your driver’s license." icon={Upload} onUpload={event=>uploadDocument(event,'license')} busy={Boolean(documentUploadBusy.license)}/>}
       {insuranceUploaded?<section className="panel"><h3>Insurance uploaded</h3><p>Your declaration page is saved for this rental.</p></section>:<InsurancePacketUploader packet={currentInsurancePacket} title="Insurance declaration page" progress={uploadProgress.insurance} busy={Boolean(documentUploadBusy.insurance)} onUpload={uploadInsurancePacket}/>}
     </MerchantDocumentUpload></Suspense>;
   }
@@ -3697,10 +3697,10 @@ function loadSavedBookingFromWebsite() {
                       </p>}
                       {extensionWorkflowStage === 'insurance' && <div className={`extension-insurance-step ${extensionInsuranceDocument?.status || 'missing'}`}>
                         <div>
-                          <strong>Upload a new insurance packet for this extension</strong>
+                          <strong>Insurance for your new dates</strong>
                           <span>{extensionInsuranceDocument?.status === 'rejected'
                             ? 'The previous packet was rejected. Upload new files showing active coverage through the requested return.'
-                            : 'Use one combined policy file or separate liability and collision files.'}</span>
+                            : 'Choose a policy file that covers your requested dates.'}</span>
                         </div>
                         <InsurancePacketUploader
                           compact
@@ -3885,6 +3885,7 @@ function loadSavedBookingFromWebsite() {
               <section className="content-grid two compact-cards">
                 {!licenseUploaded && (
                   <UploadCard
+                    progress={uploadProgress.license}
                     title={licenseRejected ? 'Replace Driver License' : 'Upload Driver License'}
                     text={licenseRejected ? 'The saved driver license was rejected. Upload a replacement to keep it on file.' : 'Upload a clear image or PDF once. Returning rentals can reuse this driver license.'}
                     icon={Upload}
@@ -5101,7 +5102,7 @@ function InsuranceOptionsPanel({ insuranceCoverage, setInsuranceCoverage }) {
   </div>;
 }
 
-function InsurancePacketUploader({ title='Insurance packet', busy=false, onUpload, checkout=false, packet, saved=false, progress=0 }) {
+function InsurancePacketUploader({ title='Insurance packet', busy=false, onUpload, checkout=false, compact=false, packet, saved=false, progress=0 }) {
   const [files, setFiles] = useState([]);
   const [classified, setClassified] = useState([]);
   const [saving, setSaving] = useState(false);
@@ -5145,8 +5146,8 @@ function InsurancePacketUploader({ title='Insurance packet', busy=false, onUploa
     ['liability','Liability only','Covers injury or damage to others.',Shield],
     ['collision','Collision only','Covers damage to the rental vehicle.',Car],
   ];
-  return <div className={'insurance-packet-uploader'+(checkout?' checkout-packet':'')}>
-    <PreviewUploadCard title={missing ? 'Add '+missing+' coverage' : title}
+  return <div className={'insurance-packet-uploader'+(compact?' compact':checkout?' checkout-packet':'')}>
+    <PreviewUploadCard compact={compact} actionLabel={missing ? 'Add '+missing+' coverage' : 'Upload insurance'} title={missing ? 'Add '+missing+' coverage' : title}
       text={missing ? 'Your first file is saved. Choose the file for the remaining coverage.' : 'Choose your policy file, then tell us what it covers.'}
       complete={saved} busy={busy || saving} progress={progress} multiple onUpload={pick} />
     <dialog ref={dialog} className="coverage-dialog" aria-label={promptCoverage ? `Add ${promptCoverage} coverage` : 'Choose insurance coverage'}
@@ -6127,18 +6128,18 @@ function PreviewCheckoutSection({ sectionKey, number, title, summary, completed,
   );
 }
 
-function PreviewUploadCard({ title, text, complete, busy = false, progress = 0, multiple = false, pending = false, onUpload }) {
+function PreviewUploadCard({ title, text, complete, compact = false, actionLabel, busy = false, progress = 0, multiple = false, pending = false, onUpload }) {
   const files = useRef(null);
   const uploaded = complete && !busy && !pending;
   const progressText = progress === 100 ? '100% uploaded · Saving…' : `Uploading ${progress}%`;
   return <div className="checkout-file-picker">
-    <button type="button" className={`preview-upload-card ${uploaded ? 'complete' : ''}`} onClick={() => files.current.click()} disabled={busy}
-      aria-label={`${uploaded ? 'Replace' : pending ? 'Add files to' : 'Upload'} ${title.toLowerCase()}`}>
+    <button type="button" className={compact ? 'primary-btn compact-document-upload' : `preview-upload-card ${uploaded ? 'complete' : ''}`} onClick={() => files.current.click()} disabled={busy}
+      aria-label={compact ? undefined : `${uploaded ? 'Replace' : pending ? 'Add files to' : 'Upload'} ${title.toLowerCase()}`}>
       {uploaded ? <CheckCircle2 size={25} aria-hidden="true" /> : <Upload size={25} aria-hidden="true" />}
-      <strong>{uploaded ? `${title} uploaded` : title}</strong>
-      <span>{uploaded ? 'Saved for review.' : text}</span>
+      <strong>{compact ? (busy ? progressText : actionLabel) : uploaded ? `${title} uploaded` : title}</strong>
+      {!compact && <span>{uploaded ? 'Saved for review.' : text}</span>}
       {busy && <progress aria-label={`${title} upload progress`} value={progress} max="100" />}
-      <em role="status">{busy ? progressText : pending ? 'Add more files' : uploaded ? multiple ? 'Replace insurance files' : 'Replace license' : multiple ? 'Choose files' : 'Choose file'}</em>
+      {!compact && <em role="status">{busy ? progressText : pending ? 'Add more files' : uploaded ? multiple ? 'Replace insurance files' : 'Replace license' : multiple ? 'Choose files' : 'Choose file'}</em>}
     </button>
     <input type="file" hidden ref={files} aria-label={title} multiple={multiple} accept="image/*,application/pdf" onChange={onUpload} disabled={busy} />
   </div>;
@@ -6695,24 +6696,11 @@ function LegalNameIdNotice() {
   );
 }
 
-function UploadCard({ icon: Icon, title, text, busy = false, onUpload }) {
-  return (
-    <div className="panel action-card">
-      <Icon size={28} />
-      <h3>{title}</h3>
-      <p className="muted">{text}</p>
-      <label className="secondary-btn">
-        {busy ? 'Uploading…' : 'Choose file'}
-        <input
-          type="file"
-          accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp"
-          onChange={onUpload}
-          disabled={busy}
-          style={{ display: 'none' }}
-        />
-      </label>
-    </div>
-  );
+function UploadCard({ icon: Icon, title, text, busy = false, progress = 0, onUpload }) {
+  return <div className="panel action-card">
+    <Icon size={28} /><h3>{title}</h3><p className="muted">{text}</p>
+    <PreviewUploadCard compact title="Driver license" actionLabel="Upload driver license" busy={busy} progress={progress} onUpload={onUpload} />
+  </div>;
 }
 
 function DocumentRequirementNotice({
