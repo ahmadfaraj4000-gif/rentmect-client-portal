@@ -126,6 +126,7 @@ function App() {
   const initialUrlParams = new URLSearchParams(window.location.search);
   const previewRoute = initialUrlParams.get('preview') || '';
   const adminBookingToken = initialUrlParams.get('adminBooking') || '';
+  const resumeRentalId = initialUrlParams.get('resumeRental') || '';
   const guidedAdminRentalId = initialUrlParams.get('adminRental') || '';
   const merchantDocumentsRoute = initialUrlParams.get('merchantDocuments') === '1' && Boolean(guidedAdminRentalId);
   const guidedAdminCustomerPath = initialUrlParams.get('adminPath') === 'returning' ? 'returning' : 'new';
@@ -233,7 +234,7 @@ function App() {
   const [pendingBookingId, setPendingBookingId] = useState('');
   const [releasedCheckout, setReleasedCheckout] = useState(false);
   const [checkoutExpiresAt, setCheckoutExpiresAt] = useState('');
-  const [checkoutIntent, setCheckoutIntent] = useState(!merchantDocumentsRoute && Boolean(adminBookingToken || guidedAdminRentalId ||
+  const [checkoutIntent, setCheckoutIntent] = useState(!merchantDocumentsRoute && Boolean(resumeRentalId || adminBookingToken || guidedAdminRentalId ||
     (cars2BookingHandoff && bookingPreviewCheckoutMode && (returningFromStripeIdentity || returningFromStripePayment))));
   const [checkoutWizardStarted, setCheckoutWizardStarted] = useState(false);
   const [previewPage, setPreviewPage] = useState(() => cars2BookingHandoff ? 'checkout' : 'details');
@@ -664,6 +665,7 @@ function App() {
     };
     const prioritizedRental = [...blockingRentals].sort((a, b) => priority(a.status) - priority(b.status))[0];
 
+    if (resumeRentalId) return blockingRentals.find(rental => rental.id === resumeRentalId) || null;
     if (adminBookingRentalId) {
       return blockingRentals.find((rental) => rental.id === adminBookingRentalId) || prioritizedRental;
     }
@@ -686,7 +688,7 @@ function App() {
     }
 
     return prioritizedRental;
-  }, [rentals, adminBookingRentalId, checkoutIntent, reservationForm.vehicleId, reservationForm.pickupDate, reservationForm.returnDate, reservationForm.pickupTime, reservationForm.returnTime]);
+  }, [rentals, resumeRentalId, adminBookingRentalId, checkoutIntent, reservationForm.vehicleId, reservationForm.pickupDate, reservationForm.returnDate, reservationForm.pickupTime, reservationForm.returnTime]);
 
   const staffConfirmedApplies = currentRental?.booking_source === 'admin_manual';
   const phoneVerified = savedPhoneVerified && (profile?.phone_verification_method !== 'admin_in_person' || staffConfirmedApplies);
@@ -717,7 +719,7 @@ function App() {
   }, [bookingPolicy.minimum_rental_days, checkoutIntent, pendingBookingId, currentRental]);
 
   useEffect(() => {
-    if (!portalDataReady || !currentRental?.id || adminBookingRentalId || getBookingIdFromUrl()) return;
+    if (!portalDataReady || !currentRental?.id || resumeRentalId || adminBookingRentalId || getBookingIdFromUrl()) return;
     if (!['active', 'overdue', 'return_initiated', 'ready_for_pickup', 'approved'].includes(currentRental.status)) return;
     if (!checkoutIntent && !pendingBookingId && !pendingVehicleId && !pendingVehicleName) return;
 
@@ -1126,7 +1128,7 @@ function App() {
   const allGuidedStepsComplete = Boolean(contactStepCompleted && vehicleStepCompleted && identityVerified && licenseUploaded && insuranceUploaded && agreementSigned && paymentPaid);
 
   useEffect(() => {
-    if (!(adminBookingClaimed || (cars2BookingHandoff && bookingPreviewCheckoutMode)) || !portalDataReady || !currentRental?.id) return;
+    if (!(resumeRentalId || adminBookingClaimed || (cars2BookingHandoff && bookingPreviewCheckoutMode)) || !portalDataReady || !currentRental?.id) return;
     if (!contactStepCompleted) setPreviewCheckoutSection('contact');
     else if (!identityVerified) setPreviewCheckoutSection('identity');
     else if (!licenseUploaded || !insuranceUploaded) setPreviewCheckoutSection('documents');
@@ -1415,7 +1417,7 @@ function getBookingIdFromUrl() {
   }
 
 function loadSavedBookingFromWebsite() {
-  if (merchantDocumentsRoute) return;
+  if (resumeRentalId || merchantDocumentsRoute) return;
     try {
       const saved =
         localStorage.getItem('rentmect_pending_booking') ||
@@ -2799,11 +2801,19 @@ function loadSavedBookingFromWebsite() {
     window.open(url, '_blank', 'noopener,noreferrer');
   }
 
+  function resumeReservation() {
+    const url = new URL(window.location.pathname, window.location.origin);
+    url.searchParams.set('preview','1');
+    url.searchParams.set('resumeRental',currentRental.id);
+    window.location.assign(url.toString());
+  }
+
   async function beginWizard() {
     if (allGuidedStepsComplete) {
       notify('Your reservation is complete.');
       return;
     }
+    if (currentRental && !paymentPaid && !currentRental.merchant_id) return resumeReservation();
     if (session?.user?.id && (!currentRental || getNextGuidedStep() === 1)) {
       void loadPortalSection('inventory', session.user.id, { force: inventoryStatus === 'error' });
     }
@@ -2837,13 +2847,13 @@ function loadSavedBookingFromWebsite() {
       returnUrl.searchParams.set('identity', 'return');
       if (bookingPreviewCheckoutMode) {
         returnUrl.searchParams.set('preview', '1');
-        for (const key of ['booking', 'source', 'adminRental', 'adminPath']) {
+        for (const key of ['booking', 'source', 'adminRental', 'adminPath', 'resumeRental']) {
           const value = initialUrlParams.get(key);
           if (value) returnUrl.searchParams.set(key, value);
         }
       }
       const preparePayment = action === 'create_identity_verification' && redirectToStripe &&
-        bookingPreviewCheckoutMode && cars2BookingHandoff && !adminBookingRentalId && currentRental?.id;
+        bookingPreviewCheckoutMode && (cars2BookingHandoff || resumeRentalId) && !adminBookingRentalId && currentRental?.id;
       if (preparePayment) preloadStripe();
       const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/stripe-web-hook`, {
         method: 'POST',
@@ -3372,7 +3382,7 @@ function loadSavedBookingFromWebsite() {
   if (session && adminBookingToken && !adminBookingClaimed) return <LoadingScreen />;
 
   if (!session) {
-    if (checkoutIntent && bookingPreviewCheckoutMode) {
+    if (checkoutIntent && bookingPreviewCheckoutMode && !resumeRentalId) {
       return (
         <PreviewGuestExperience
           page={previewPage}
@@ -3435,6 +3445,13 @@ function loadSavedBookingFromWebsite() {
     </MerchantDocumentUpload></Suspense>;
   }
 
+  if (resumeRentalId && !portalDataReady) return <LoadingScreen />;
+  if (resumeRentalId && !currentRental) return <main className="preview-expired-screen">
+    <h1>This reservation is unavailable</h1>
+    <p>Open your account to see your current reservations.</p>
+    <a className="primary-btn" href={window.location.pathname}>Back to my account</a>
+  </main>;
+
   if (!billingLink && bookingPreviewCheckoutMode && checkoutIntent && !previewPortalOpen) {
     if (balanceConfirmationFailed) {
       return <main className="preview-expired-screen" role="alert">
@@ -3451,7 +3468,8 @@ function loadSavedBookingFromWebsite() {
           </div>
         )}
         <PreviewCheckout
-          publicBooking={cars2BookingHandoff}
+          publicBooking={Boolean(cars2BookingHandoff || resumeRentalId)}
+          resumed={Boolean(resumeRentalId)}
           activeSection={previewCheckoutSection}
           setActiveSection={setPreviewCheckoutSection}
           reservationForm={reservationForm}
@@ -3481,7 +3499,7 @@ function loadSavedBookingFromWebsite() {
           reservationSaving={reservationSaving}
           currentRental={currentRental}
           activeRentalConflict={activeRentalConflict}
-          vehicle={selectedVehicle || currentRental?.vehicles}
+          vehicle={currentRental?.vehicles || selectedVehicle}
           identityStatus={identityStatus}
           identityErrorCode={identityErrorCode}
           identityVerified={identityVerified}
@@ -3519,6 +3537,7 @@ function loadSavedBookingFromWebsite() {
           changeCheckoutDatesOrVehicle={changeCheckoutDatesOrVehicle}
           signOut={signOut}
           openPortal={() => {
+            if (resumeRentalId) return window.location.assign(window.location.pathname);
             setActiveTab('overview');
             setTripManagerOpen(true);
             setPreviewPortalOpen(true);
@@ -4018,8 +4037,8 @@ function loadSavedBookingFromWebsite() {
                 <button className="secondary-btn" type="button" onClick={() => { setActiveTab('overview'); setTripManagerOpen(true); }}>Open Approved Extension</button>
               </div>
             )}
-            {!approvedUnpaidExtension && <button className="primary-btn big-action" onClick={startStripeCheckout} disabled={paymentSaving || checkoutExpired || paymentPaid}>
-              <CreditCard size={18} /> {paymentPaid ? 'Payment Complete' : paymentSaving ? 'Opening Stripe...' : bookingAmountDue > 0 ? `Pay ${money(bookingAmountDue)} With Stripe` : 'Complete booking'}
+            {!approvedUnpaidExtension && <button className="primary-btn big-action" onClick={currentRental && !currentRental.merchant_id ? resumeReservation : startStripeCheckout} disabled={paymentSaving || checkoutExpired || paymentPaid}>
+              <CreditCard size={18} /> {paymentPaid ? 'Payment Complete' : paymentSaving ? 'Opening Stripe...' : bookingAmountDue > 0 ? `Continue to payment · ${money(bookingAmountDue)}` : 'Complete booking'}
             </button>}
           </section>
         )}
@@ -5751,6 +5770,7 @@ function PreviewTopbar({ onBack, label = 'Rent Me CT' }) {
 
 function PreviewCheckout({
   publicBooking,
+  resumed,
   activeSection,
   setActiveSection,
   reservationForm,
@@ -5963,6 +5983,8 @@ function PreviewCheckout({
                       : 'The vehicle and dates were selected by Rent Me CT. Complete each open section below.'}</span>
                   </div>
                 </div>
+              ) : resumed ? (
+                <button className="preview-change-booking-button" type="button" onClick={openPortal}><ArrowLeft size={16}/> Back to my account</button>
               ) : (
                 <button className="preview-change-booking-button" type="button" onClick={changeCheckoutDatesOrVehicle} disabled={reservationSaving}>
                   <ArrowLeft size={16} /> Change dates or choose another vehicle
