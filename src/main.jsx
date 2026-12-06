@@ -230,6 +230,7 @@ function App() {
   const [pendingVehicleName, setPendingVehicleName] = useState('');
   const [pendingVehicleId, setPendingVehicleId] = useState('');
   const [pendingBookingId, setPendingBookingId] = useState('');
+  const [releasedCheckout, setReleasedCheckout] = useState(false);
   const [checkoutExpiresAt, setCheckoutExpiresAt] = useState('');
   const [checkoutIntent, setCheckoutIntent] = useState(!merchantDocumentsRoute && Boolean(adminBookingToken || guidedAdminRentalId ||
     (cars2BookingHandoff && bookingPreviewCheckoutMode && (returningFromStripeIdentity || returningFromStripePayment))));
@@ -1018,6 +1019,39 @@ function App() {
   const checkoutHoldActive = Boolean(
     checkoutIntent && checkoutDeadline && !paymentPaid && !paymentPartiallyPaid
   );
+  const watchedBookingId = pendingBookingId || getBookingIdFromUrl();
+  const watchedRental = useRef(null);
+  useEffect(() => {
+    if (currentRental?.id && checkoutHoldActive) watchedRental.current = {booking:watchedBookingId, id:currentRental.id};
+  }, [currentRental?.id, checkoutHoldActive, watchedBookingId]);
+  useEffect(() => {
+    if (!checkoutHoldActive || releasedCheckout) return;
+    const rentalId = adminBookingRentalId || (watchedRental.current?.booking === watchedBookingId && watchedRental.current.id);
+    if (!watchedBookingId && !rentalId) return;
+    let active = true, reading = false;
+    function release() {
+      if (!active) return;
+      setReleasedCheckout(true);
+      setCheckoutExpiresAt(null);
+      setWizardOpen(false);
+      clearSavedBookingStorage();
+    }
+    async function refreshHold() {
+      if (reading || document.hidden) return;
+      reading = true;
+      try {
+        const result = watchedBookingId
+          ? await supabase.rpc('get_website_pending_booking', {p_booking_id: watchedBookingId})
+          : await supabase.from('rentals').select('status').eq('id',rentalId).eq('user_id',session.user.id).maybeSingle();
+        if (!result.error && (watchedBookingId ? result.data?.[0]?.status === 'expired' : !result.data || result.data.status === 'cancelled')) release();
+      } finally { reading = false; }
+    }
+    if (!watchedBookingId && !session?.user?.id) return;
+    void refreshHold();
+    const poll = window.setInterval(refreshHold, 5000);
+    document.addEventListener('visibilitychange',refreshHold);
+    return () => { active=false; window.clearInterval(poll); document.removeEventListener('visibilitychange',refreshHold); };
+  }, [checkoutHoldActive, releasedCheckout, watchedBookingId, adminBookingRentalId, currentRental?.id, session?.user?.id]);
   const identityStatus = profile?.identity_verification_status || 'unverified';
   const identityErrorCode = profile?.identity_verification_error_code || '';
   const merchantIdentityVerified = customerMerchantIdentity(currentRental, merchantVerification);
@@ -3305,6 +3339,7 @@ function loadSavedBookingFromWebsite() {
     return loadPortalData(session.user.id, { silent: true });
   }
 
+  if (releasedCheckout) return <CheckoutExpiredScreen reservationForm={reservationForm} released />;
   if (bookingPreviewFleetMode) return <BookingPreviewFleet />;
 
   if (startupError) return <div className="loading-screen"><div className="loading-card" role="alert"><h1>Connection interrupted</h1><p>{startupError}</p><button type="button" onClick={() => setStartupAttempt(value => value + 1)}>Retry connection</button></div></div>;
@@ -6264,16 +6299,16 @@ function CheckoutHoldTimer({ secondsRemaining, expired, compact = false }) {
   );
 }
 
-function CheckoutExpiredScreen({ reservationForm }) {
+function CheckoutExpiredScreen({ reservationForm, released = false }) {
   return (
     <div className="preview-checkout-shell">
       <PreviewTopbar label="Secure booking" />
       <main className="preview-expired-screen" role="alert">
         <AlertTriangle size={52} />
-        <p className="eyebrow">Vehicle hold expired</p>
+        <p className="eyebrow">{released ? 'Vehicle hold released' : 'Vehicle hold expired'}</p>
         <h1>Let’s restart your booking.</h1>
         <p>
-          The 25-minute checkout hold ended and the vehicle is available to other customers again.
+          {released ? 'This reservation no longer holds the vehicle.' : 'The 25-minute checkout hold ended and the vehicle is available to other customers again.'}
           Your selected dates and times will carry back to the fleet page.
         </p>
         <button
@@ -6283,7 +6318,7 @@ function CheckoutExpiredScreen({ reservationForm }) {
         >
           Choose a vehicle and restart <ChevronRight size={18} />
         </button>
-        <small>No payment was taken for the expired checkout.</small>
+        {!released && <small>No payment was taken for the expired checkout.</small>}
       </main>
     </div>
   );
