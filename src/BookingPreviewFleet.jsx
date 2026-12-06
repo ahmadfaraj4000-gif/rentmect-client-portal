@@ -3,7 +3,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, CalendarDays, Car, CheckCircle2, ChevronRight, Search, ShieldCheck } from 'lucide-react';
 import { supabase } from './supabaseClient';
 import { withRequestDeadline } from './requestDeadline';
-import logoMobileUrl from './assets/logo-mobile.png';
+import logoUrl from './assets/logo-sidebar.png';
 import FLEET_GALLERY_IMAGES from './fleetGalleryImages';
 import './booking-preview-fleet.css';
 
@@ -368,7 +368,7 @@ function previewError(error, fallback) {
 }
 
 function PreviewHeader({ onBack, label }) {
-  return <header className="supabase-preview-header"><div>{onBack ? <button type="button" onClick={onBack}><ArrowLeft size={18}/>{label}</button> : <span>{label}</span>}<img src={logoMobileUrl} alt="Rent Me CT"/><span className="secure"><ShieldCheck size={16}/> Secure booking</span></div></header>;
+  return <header className="supabase-preview-header"><div>{onBack ? <button type="button" onClick={onBack}><ArrowLeft size={18}/>{label}</button> : <span>{label}</span>}<img src={logoUrl} alt="Rent Me CT"/><span className="secure"><ShieldCheck size={16}/> Secure booking</span></div></header>;
 }
 
 function TripFields({ trip, updateTrip }) {

@@ -51,7 +51,6 @@ import {
   validateExtensionReturn,
 } from './extensionWorkflow';
 import logoUrl from './assets/logo-sidebar.png';
-import logoMobileUrl from './assets/logo-mobile.png';
 import './styles.css';
 import './final-overrides.css';
 
@@ -4285,7 +4284,7 @@ function AccountPaymentPage({type,id,rentalId,email,onBack}) {
   }
   useEffect(()=>{if(!started.current){started.current=true;load();}},[]);
   return <main className="final-payment-page">{request && <BookingCardPayment request={request} onRetry={load}
-    onBack={onBack} logo={logoMobileUrl} email={email} accountPayment
+    onBack={onBack} logo={logoUrl} email={email} accountPayment
     title={type==='extension'?'Trip change payment':'Balance payment'}/>}</main>;
 }
 
@@ -5208,7 +5207,7 @@ function LoadingScreen({ stripeReturn = false }) {
   return (
     <div className="loading-screen" role="status" aria-live="polite">
       <div className="loading-card">
-        <img className="loading-logo" src={logoMobileUrl} alt="Rent Me CT" width="360" height="112" />
+        <img className="loading-logo" src={logoUrl} alt="Rent Me CT" width="512" height="180" />
         <div className="client-loading-spinner" aria-hidden="true">
           <span />
         </div>
@@ -5753,7 +5752,7 @@ function PreviewTopbar({ onBack, label = 'Rent Me CT' }) {
         {onBack ? (
           <button type="button" onClick={onBack}><ArrowLeft size={18} /> {label}</button>
         ) : <span className="preview-mode-label">{label}</span>}
-        <img src={logoMobileUrl} alt="Rent Me CT" width="360" height="112" />
+        <img src={logoUrl} alt="Rent Me CT" width="512" height="180" />
         <span className="preview-secure-label"><ShieldCheck size={16} /> Secure booking</span>
       </div>
     </header>
@@ -5949,7 +5948,7 @@ function PreviewCheckout({
   if (paymentPage && paymentRequest?.key === paymentKey && inlinePayment) {
     return <main className="final-payment-page">
       <BookingCardPayment request={paymentRequest.result} onRetry={openPayment} onBack={backToReview}
-        logo={logoMobileUrl} email={userEmail} amount={amountDue} discountCode={currentRental?.discount_code}
+        logo={logoUrl} email={userEmail} amount={amountDue} discountCode={currentRental?.discount_code}
         discountAmount={currentRental?.discount_amount} discountInput={discountInput} setDiscountInput={setDiscountInput}
         discountSaving={discountSaving} applyDiscount={applyCustomerDiscount}/>
     </main>;
@@ -6259,7 +6258,7 @@ function AuthScreen({
     <div className="auth-screen">
       <form className="auth-card" onSubmit={emailOtpSent ? (event) => event.preventDefault() : handleAuth}>
         <header className="auth-heading">
-          <img className="auth-logo" src={logoMobileUrl} alt="Rent Me CT" width="360" height="112" />
+          <img className="auth-logo" src={logoUrl} alt="Rent Me CT" width="512" height="180" />
           <span className="auth-portal-label">Client portal</span>
           <h2>{checkoutIntent ? 'Continue your booking' : 'Secure sign in'}</h2>
           <p className="muted">Enter your email and we’ll send a one-time code. No password required.</p>
