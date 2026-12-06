@@ -947,7 +947,7 @@ function App() {
   const openExtensionRequest = pendingExtension || approvedUnpaidExtension;
   const extensionInsurancePacket = openExtensionRequest ? latestInsurancePacket(currentRentalDocuments, openExtensionRequest.id) : null;
   const extensionInsuranceDocument = extensionInsurancePacket?.representative
-    ? { ...extensionInsurancePacket.representative, status: extensionInsurancePacket.status }
+    ? { ...extensionInsurancePacket.representative, status: extensionInsurancePacket.status, coverageComplete: extensionInsurancePacket.coverageComplete }
     : null;
   const extensionInsuranceUploaded = isUsableInsurancePacket(extensionInsurancePacket);
   const extensionInsuranceRequired = Boolean(openExtensionRequest && !extensionInsuranceUploaded);
