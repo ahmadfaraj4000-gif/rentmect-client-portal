@@ -2595,3 +2595,19 @@ body:has(.customer-menu[open]) { overflow: hidden; }
 .identity-details-review > div > span { font-size: .8rem; }
 .identity-details-review > div > strong { grid-column: 1; overflow-wrap: anywhere; }
 .identity-details-review .link-btn { grid-column: 2; grid-row: 1 / 3; color: #19583b; min-height: 44px; }
+
+/* Match the public site's pill buttons across legacy, checkout and account screens.
+   Layered important rules also cover older component-specific important radii. */
+@layer portal-button-shape {
+  :root { --portal-button-radius: 999px; }
+
+  button, [role="button"], input:is([type="button"], [type="submit"], [type="reset"]),
+  .primary-btn, .secondary-btn, .preview-primary-button, .preview-secondary-button {
+    border-radius: var(--portal-button-radius) !important;
+  }
+
+  /* Multi-line selection cards need room for the photo, price or document details. */
+  button:is(.extension-alternative, .preview-upload-card, .checkout-section-toggle-button) {
+    border-radius: 24px !important;
+  }
+}
