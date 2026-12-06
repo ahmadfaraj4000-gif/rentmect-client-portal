@@ -2607,7 +2607,7 @@ body:has(.customer-menu[open]) { overflow: hidden; }
   }
 
   /* Multi-line selection cards need room for the photo, price or document details. */
-  button:is(.extension-alternative, .preview-upload-card, .checkout-section-toggle-button) {
+  button:is(.extension-alternative, .preview-upload-card, .preview-checkout-section-header) {
     border-radius: 24px !important;
   }
 }
