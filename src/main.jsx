@@ -269,6 +269,12 @@ function App() {
   const [confirmedBirthDate, setConfirmedBirthDate] = useState('');
   const [identityCorrectionTarget, setIdentityCorrectionTarget] = useState('');
   const birthDateConfirmed = Boolean(profileForm.date_of_birth && confirmedBirthDate === profileForm.date_of_birth);
+  const [accountPayRoute,setAccountPayRoute] = useState(() => window.location.hash);
+  useEffect(() => {
+    const update = () => setAccountPayRoute(window.location.hash);
+    window.addEventListener('hashchange',update);
+    return () => window.removeEventListener('hashchange',update);
+  }, []);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [wizardStep, setWizardStep] = useState(0);
   const [wizardReminder, setWizardReminder] = useState(null);
@@ -2538,6 +2544,7 @@ function loadSavedBookingFromWebsite() {
       setAgreementModalOpen(false);
       setWizardReminder(null);
       setPreviewCheckoutSection('payment');
+      if (approvedUnpaidExtension && !extensionInsuranceRequired) openAccountPayment('extension',approvedUnpaidExtension.id,rental.id);
       if (wizardOpen) setWizardStep(6);
       setActiveTab('overview');
       notify('Agreement signed successfully. Payment is the final step.', 'success');
@@ -2907,9 +2914,6 @@ function loadSavedBookingFromWebsite() {
   }
 
   function startIdentityVerification() {
-    if (['requires_input', 'canceled', 'redacted'].includes(identityStatus) || identityErrorCode === 'profile_details_changed') {
-      return callStripeIdentity('create_identity_verification', true);
-    }
     setIdentityNameConfirmationOpen(true);
     return Promise.resolve(null);
   }
@@ -2960,6 +2964,11 @@ function loadSavedBookingFromWebsite() {
       return;
     }
 
+    if (targetExtension) {
+      setPaymentSaving(false);
+      openAccountPayment('extension',targetExtension.id,targetExtension.rental_id);
+      return;
+    }
     if (!targetExtension && checkoutExpired) {
       setPaymentSaving(false);
       notify('Your 25-minute vehicle hold expired. Return to the fleet page to start a new booking.');
@@ -2999,6 +3008,11 @@ function loadSavedBookingFromWebsite() {
       return;
     }
 
+    if (presentation !== 'inline' && rental && [rental.rental_total,rental.tax_amount,rental.security_deposit,rental.service_fee_total].some(value=>Number(value)>0)) {
+      setPaymentSaving(false);
+      openAccountPayment('rental',rental.id,rental.id);
+      return;
+    }
     const bookingId = pendingBookingId || getBookingIdFromUrl();
     const returnUrl = new URL(window.location.href);
     returnUrl.hash = '';
@@ -3013,27 +3027,10 @@ function loadSavedBookingFromWebsite() {
     successUrl.searchParams.set('payment', 'stripe_success');
     const cancelUrl = new URL(returnUrl);
     cancelUrl.searchParams.set('payment', 'stripe_cancelled');
-    if (targetExtension) {
-      successUrl.searchParams.set('extension', targetExtension.id);
-      cancelUrl.searchParams.set('extension', targetExtension.id);
-    }
-
-    const checkoutPayload = targetExtension
-      ? {
-          action: 'create_checkout',
-          targetType: 'extension',
-          extensionRequestId: targetExtension.id,
-          successUrl: successUrl.toString(),
-          cancelUrl: cancelUrl.toString(),
-        }
-      : {
-          action: 'create_checkout',
-          targetType: 'rental',
-          rentalId: rental.id,
-          ...(presentation === 'inline' ? {presentation:'inline'} : {}),
-          successUrl: successUrl.toString(),
-          cancelUrl: cancelUrl.toString(),
-        };
+    const checkoutPayload = {
+      action:'create_checkout',targetType:'rental',rentalId:rental.id,presentation:'inline',
+      successUrl:successUrl.toString(),cancelUrl:cancelUrl.toString(),
+    };
 
     let data;
     try {
@@ -3061,45 +3058,16 @@ function loadSavedBookingFromWebsite() {
       successUrl.searchParams.set('session_id',data.sessionId);
       return {...data,confirmationUrl:successUrl.toString()};
     }
-    if (!data?.url) {
-      notify('Stripe checkout did not return a payment link.');
-      return;
-    }
-
-    window.location.assign(data.url);
+    notify('Payment methods could not be opened. Please retry.');
   }
 
-  async function payAdditionalRentalCharge(charge) {
-    if (!charge?.id || paymentSaving) return;
-    setPaymentSaving(true);
-    const returnUrl = new URL(window.location.href);
-    returnUrl.hash = '';
-    returnUrl.searchParams.set('payment', 'stripe_success');
-    returnUrl.searchParams.set('charge', charge.id);
-    const cancelUrl = new URL(returnUrl);
-    cancelUrl.searchParams.set('payment', 'stripe_cancelled');
-    const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/stripe-web-hook`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        apikey: import.meta.env.VITE_SUPABASE_ANON_KEY,
-        Authorization: `Bearer ${session.access_token}`,
-      },
-      body: JSON.stringify({
-        action: 'create_checkout',
-        targetType: 'charge',
-        chargeId: charge.id,
-        successUrl: returnUrl.toString(),
-        cancelUrl: cancelUrl.toString(),
-      }),
-    });
-    const data = await response.json().catch(() => null);
-    setPaymentSaving(false);
-    if (!response.ok || data?.error || !data?.url) {
-      notify(data?.error || 'The additional-charge checkout could not be opened.');
-      return;
-    }
-    window.location.assign(data.url);
+  function openAccountPayment(type,id,rentalId) {
+    preloadStripe();
+    window.location.hash = 'account-payment?' + new URLSearchParams({type,id,rental:rentalId});
+  }
+
+  function payAdditionalRentalCharge(charge) {
+    openAccountPayment('charge',charge.id,charge.rental_id);
   }
 
   async function applyCustomerDiscount() {
@@ -3282,26 +3250,8 @@ function loadSavedBookingFromWebsite() {
   const billingStatements = explicitStatement ? [explicitStatement] : accountStatementIds(rentals, rentalCharges);
   const showBookingBill = !explicitStatement && !tripStatement && Boolean(currentRental || (checkoutIntent && estimate && !estimate.invalid));
   const bookingAmountDue = currentRental ? currentRentalBalanceDue : estimate && !estimate.invalid ? estimate.checkoutTotal + estimate.securityDeposit : null;
-  async function openStatementCheckout(target, rentalId) {
-    const returnUrl = new URL(window.location.href);
-    returnUrl.search = '';
-    returnUrl.hash = '';
-    returnUrl.searchParams.set('billing','1');
-    returnUrl.searchParams.set('statement', rentalId);
-    if (target.type === 'charge') returnUrl.searchParams.set('charge',target.id);
-    returnUrl.searchParams.set('payment','stripe_success');
-    const cancelUrl = new URL(returnUrl);
-    cancelUrl.searchParams.set('payment','stripe_cancelled');
-    const { data, error } = await supabase.functions.invoke('stripe-web-hook', { body: {
-      action: 'create_checkout', targetType: target.type, ...(target.type === 'charge' ? { chargeId:target.id } : { rentalId:target.id }),
-      successUrl:returnUrl.toString(), cancelUrl:cancelUrl.toString(),
-    }});
-    if (error || !data?.url) {
-      let detail = data?.error;
-      try { detail ||= (await error?.context?.clone().json())?.error; } catch {}
-      throw Error(detail || error?.message || 'Checkout could not be opened. Please try again.');
-    }
-    window.location.assign(data.url);
+  function openStatementCheckout(target,rentalId) {
+    openAccountPayment(target.type,target.id,rentalId);
   }
 
   const tabs = paymentPaid
@@ -3452,6 +3402,17 @@ function loadSavedBookingFromWebsite() {
     <a className="primary-btn" href={window.location.pathname}>Back to my account</a>
   </main>;
 
+  if (accountPayRoute.startsWith('#account-payment?')) {
+    const params = new URLSearchParams(accountPayRoute.split('?')[1]);
+    return <AccountPaymentPage key={accountPayRoute} type={params.get('type')} id={params.get('id')}
+      rentalId={params.get('rental')} email={userEmail} onBack={() => {
+        window.history.replaceState({},'',window.location.pathname+window.location.search);
+        setAccountPayRoute('');
+        if (params.get('type') === 'extension') {setActiveTab('overview');setTripManagerOpen(true);}
+        else setActiveTab('payment');
+      }}/>;
+  }
+
   if (!billingLink && bookingPreviewCheckoutMode && checkoutIntent && !previewPortalOpen) {
     if (balanceConfirmationFailed) {
       return <main className="preview-expired-screen" role="alert">
@@ -3504,7 +3465,7 @@ function loadSavedBookingFromWebsite() {
           identityErrorCode={identityErrorCode}
           identityVerified={identityVerified}
           identitySaving={identitySaving}
-          startIdentityVerification={() => callStripeIdentity('create_identity_verification', true)}
+          startIdentityVerification={startIdentityVerification}
           refreshIdentityVerification={refreshIdentityVerification}
           uploadDocument={uploadDocument}
           insurancePacket={currentInsurancePacket}
@@ -3672,16 +3633,16 @@ function loadSavedBookingFromWebsite() {
                     <div>
                       <span className="extension-step-label">Step 1</span>
                       <strong>What do you need to do?</strong>
-                      <span>Choose one goal. We will show only the steps for that path.</span>
+
                     </div>
                     <div className="trip-change-options">
-                      <button type="button" className={effectiveTripChangeChoice === 'return' ? 'active' : ''} onClick={() => chooseTripChange('return')}>
+                      <button type="button" className={effectiveTripChangeChoice === 'return' ? 'active' : ''} disabled={extensionSaving} onClick={() => chooseTripChange('return')}>
                         <CheckCircle2 size={18}/> Return this car
                       </button>
-                      <button type="button" className={effectiveTripChangeChoice === 'extend' ? 'active' : ''} onClick={() => chooseTripChange('extend')}>
+                      <button type="button" className={effectiveTripChangeChoice === 'extend' ? 'active' : ''} disabled={extensionSaving} onClick={() => chooseTripChange('extend')}>
                         <Clock size={18}/> Keep this car longer
                       </button>
-                      <button type="button" className={effectiveTripChangeChoice === 'exchange' ? 'active' : ''} onClick={() => chooseTripChange('exchange')}>
+                      <button type="button" className={effectiveTripChangeChoice === 'exchange' ? 'active' : ''} disabled={extensionSaving} onClick={() => chooseTripChange('exchange')}>
                         <Car size={18}/> Switch to another car
                       </button>
                     </div>
@@ -3716,7 +3677,7 @@ function loadSavedBookingFromWebsite() {
                   {(['extend', 'exchange'].includes(effectiveTripChangeChoice) || pendingExtension || approvedUnpaidExtension || (latestExtensionStatus && !effectiveTripChangeChoice)) && <section className="extension-form" aria-labelledby="extensionWorkflowTitle">
                     <div className="extension-heading">
                       <div>
-                        <span className="extension-step-label">Your continuation</span>
+
                         <strong id="extensionWorkflowTitle" tabIndex={-1}>{displayedExtensionMode === 'switch' ? 'Switch vehicle' : 'Keep this car longer'}</strong>
                       </div>
                       <ExtensionProgress stage={extensionWorkflowStage}/>
@@ -3753,7 +3714,7 @@ function loadSavedBookingFromWebsite() {
                       {extensionWorkflowStage === 'insurance_review' && <p className="extension-waiting-note"><Clock size={17}/> Insurance uploaded. Rent Me CT must approve it before deciding the request.</p>}
                       {extensionWorkflowStage === 'admin_review' && <p className="extension-waiting-note"><Clock size={17}/> Insurance approved. The extension decision is now with Rent Me CT.</p>}
                       {extensionWorkflowStage === 'payment' && <button className="primary-btn" type="button" onClick={startStripeCheckout} disabled={paymentSaving || extensionInsuranceRequired}>
-                        <CreditCard size={18}/> {paymentSaving ? 'Opening Stripe…' : !agreementSigned ? 'Review & sign extension agreement' : `Pay ${money(approvedUnpaidExtension.extension_total_amount)}`}
+                        <CreditCard size={18}/> {paymentSaving ? 'Loading payment methods…' : !agreementSigned ? 'Review & sign extension agreement' : `Pay ${money(approvedUnpaidExtension.extension_total_amount)}`}
                       </button>}
                       {pendingExtension && <button className="text-action" type="button" onClick={cancelExtensionRequest} disabled={extensionSaving}>Cancel this request</button>}
                       {['rejected', 'cancelled', 'expired'].includes(latestExtensionStatus.status) && <p className="extension-recovery-note">Choose “Keep this car longer” or “Switch to another car” above to check a different return or vehicle. You can also message Rent Me CT for help.</p>}
@@ -3768,7 +3729,7 @@ function loadSavedBookingFromWebsite() {
                         <label className="extension-date-field">
                           <span>New return date</span>
                           <input
-                            type="date"
+                            type="date" disabled={extensionSaving}
                             min={currentRental.return_date}
                             value={extensionForm.returnDate}
                             onChange={(event) => {
@@ -3781,7 +3742,7 @@ function loadSavedBookingFromWebsite() {
                         </label>
                         <label className="extension-time-field">
                           <span>New return time</span>
-                          <select value={extensionForm.returnTime} onChange={(event) => {
+                          <select disabled={extensionSaving} value={extensionForm.returnTime} onChange={(event) => {
                             setExtensionPreview(null);
                             setSelectedExtensionVehicleId('');
                             setExtensionForm({ ...extensionForm, returnTime: event.target.value });
@@ -3791,7 +3752,7 @@ function loadSavedBookingFromWebsite() {
                         </label>
                       </div>
                       {!extensionReturnValidation.valid && <p className="field-error" role="alert">{extensionReturnValidation.message}</p>}
-                      <label>
+                      <details className="trip-change-note"><summary>Add a note (optional)</summary><label>
                         <span>Note for Rent Me CT <small>(optional)</small></span>
                         <textarea
                           rows="3"
@@ -3799,13 +3760,14 @@ function loadSavedBookingFromWebsite() {
                           value={extensionForm.note}
                           onChange={(event) => setExtensionForm({ ...extensionForm, note: event.target.value })}
                         />
-                      </label>
+                      </label></details>
+                      {extensionSaving && !extensionPreview && <TripQuoteSkeleton/>}
 
                   {extensionPreview?.same_vehicle_available && extensionMode === 'extend' && (
                     <div className="extension-availability-card available" role="status">
                       <strong><CheckCircle2 size={17}/> Available through {formatRentalDate(extensionForm.returnDate, extensionForm.returnTime)}</strong>
                       <span>Review the full estimate before submitting. Availability and price are checked again when the request is created.</span>
-                      <div className="extension-quote-grid">
+                      <p className="trip-quote-total">Added dates <strong>{money(extensionPreview.quote?.extension_total_amount || 0)}</strong></p><details><summary>Price breakdown</summary><div className="extension-quote-grid">
                         <small><span>Added rental</span><b>{money(extensionPreview.quote?.extension_rental_amount || 0)}</b></small>
                         <small><span>Tax and fees</span><b>{money(extensionPreview.quote?.extension_tax_amount || 0)}</b></small>
                         <small><span>Existing deposit</span><b>{money(extensionPreview.quote?.deposit_carried_amount || 0)} carried</b></small>
@@ -3814,7 +3776,7 @@ function loadSavedBookingFromWebsite() {
                         <small><span>Charges for added dates</span><b>{money(extensionPreview.quote?.extension_total_amount || 0)}</b></small>
                         <small><span>Total due</span><b>{money(extensionPreview.quote?.total_due || 0)}</b></small>
                       </div>
-                      <small>No second security deposit is charged for keeping the same car. After submission, a new insurance declaration page is required. Approval creates a payment deadline; the longer return activates only after payment.</small>
+                      </details><small>No second security deposit is charged for keeping the same car. After submission, a new insurance declaration page is required. Approval creates a payment deadline; the longer return activates only after payment.</small>
                     </div>
                   )}
                   {extensionPreview && (extensionMode === 'switch' || !extensionPreview.same_vehicle_available) && (
@@ -3834,15 +3796,16 @@ function loadSavedBookingFromWebsite() {
                               <span className="extension-alternative-copy">
                                 <strong>{vehicle.name}</strong>
                                 <small>{vehicle.similarity_rank === 0 ? 'Same model' : vehicle.similarity_rank === 1 ? 'Similar type' : vehicle.similarity_rank === 2 ? 'Same brand' : 'Available option'} • {money(vehicle.daily_rate)}/day</small>
-                                <span className="extension-alternative-quote">
+                                <b>Added dates and deposit · {money(vehicle.quote?.extension_total_amount || 0)}</b>
+                                {selectedExtensionVehicleId === vehicle.id && <span className="extension-alternative-quote">
                                   <small><span>Added rental</span><b>{money(vehicle.quote?.extension_rental_amount || 0)}</b></small>
                                   <small><span>Tax and fees</span><b>{money(vehicle.quote?.extension_tax_amount || 0)}</b></small>
                                   <small><span>Deposit carried</span><b>{money(vehicle.quote?.deposit_carried_amount || 0)}</b></small>
                                   <small><span>Previous unpaid balance</span><b>{money(vehicle.quote?.previous_unpaid_balance || 0)}</b></small>
                                   <small><span>Added dates and deposit increase</span><b>{money(vehicle.quote?.extension_total_amount || 0)}</b></small>
                                   <small><span>Total due</span><b>{money(vehicle.quote?.total_due || 0)}</b></small>
-                                </span>
-                                <small>{Number(vehicle.quote?.deposit_increase_amount || 0) > 0 ? `${money(vehicle.quote.deposit_increase_amount)} additional deposit is included above. ` : ''}{Number(vehicle.quote?.deposit_decrease_amount || 0) > 0 ? `${money(vehicle.quote.deposit_decrease_amount)} remains protected until inspection. ` : ''}New insurance is required. Approval creates a payment deadline; nothing changes until payment.</small>
+                                </span>}
+                                {selectedExtensionVehicleId === vehicle.id && <small>{Number(vehicle.quote?.deposit_increase_amount || 0) > 0 ? `${money(vehicle.quote.deposit_increase_amount)} additional deposit is included above. ` : ''}{Number(vehicle.quote?.deposit_decrease_amount || 0) > 0 ? `${money(vehicle.quote.deposit_decrease_amount)} remains protected until inspection. ` : ''}New insurance is required. Approval creates a payment deadline; nothing changes until payment.</small>}
                               </span>
                             </button>
                           ))}
@@ -4038,7 +4001,7 @@ function loadSavedBookingFromWebsite() {
               </div>
             )}
             {!approvedUnpaidExtension && <button className="primary-btn big-action" onClick={currentRental && !currentRental.merchant_id ? resumeReservation : startStripeCheckout} disabled={paymentSaving || checkoutExpired || paymentPaid}>
-              <CreditCard size={18} /> {paymentPaid ? 'Payment Complete' : paymentSaving ? 'Opening Stripe...' : bookingAmountDue > 0 ? `Continue to payment · ${money(bookingAmountDue)}` : 'Complete booking'}
+              <CreditCard size={18} /> {paymentPaid ? 'Payment Complete' : paymentSaving ? 'Loading payment methods…' : bookingAmountDue > 0 ? `Continue to payment · ${money(bookingAmountDue)}` : 'Complete booking'}
             </button>}
           </section>
         )}
@@ -4288,23 +4251,52 @@ function SmsVerificationDisclosure() {
   return <p className="sms-verification-disclosure">Selecting the verification-code button requests one automated security text from Rent Me CT. Message and data rates may apply.</p>;
 }
 
-function ExtensionProgress({ stage }) {
-  const stepByStage = {
-    goal: 1,
-    details: 2,
-    quote: 4,
-    insurance: 5,
-    insurance_review: 6,
-    admin_review: 6,
-    payment: 7,
-    active: 7,
-    recovery: 1,
-  };
-  const currentStep = stepByStage[stage] || 1;
-  return <div className="extension-progress" aria-label={`Extension step ${currentStep} of 7`}>
-    <span>Step {currentStep} of 7</span>
-    <div aria-hidden="true">{Array.from({ length: 7 }, (_, index) => <i className={index < currentStep ? 'complete' : ''} key={index}/>)}</div>
+function TripQuoteSkeleton() {
+  return <div className="booking-card-placeholder trip-quote-skeleton" role="status">
+    <span className="booking-loading-announcement">Checking availability and pricing…</span>
+    <i/><i/><i/>
   </div>;
+}
+
+function AccountPaymentPage({type,id,rentalId,email,onBack}) {
+  const [request,setRequest] = useState(null);
+  const started = useRef(false);
+  function load() {
+    async function prepare() {
+      const targetKey = {extension:'extensionRequestId',charge:'chargeId',rental:'rentalId'}[type];
+      if (!targetKey || !id || !rentalId) throw Error('Return to your account to select a payment.');
+      const url = new URL(window.location.pathname,window.location.origin);
+      if (type === 'extension') url.searchParams.set('extension',id);
+      else {url.searchParams.set('billing','1');url.searchParams.set('statement',rentalId);}
+      url.searchParams.set('payment','stripe_success');
+      const {data,error} = await supabase.functions.invoke('stripe-web-hook',{body:{
+        action:'create_checkout',presentation:'inline',targetType:type,[targetKey]:id,successUrl:url.toString(),
+      }});
+      if (error || !data?.clientSecret) {
+        let detail=data?.error;
+        try {detail ||= (await error?.context?.clone().json())?.error;} catch {}
+        if (data?.noPaymentRequired) {window.location.replace('?billing=1&statement='+encodeURIComponent(rentalId));return;}
+        throw Error(detail || 'Payment methods could not be loaded. Please retry.');
+      }
+      url.searchParams.set('session_id',data.sessionId);
+      return {...data,confirmationUrl:url.toString()};
+    }
+    setRequest(prepare().then(session=>({session}),error=>({error})));
+  }
+  useEffect(()=>{if(!started.current){started.current=true;load();}},[]);
+  return <main className="final-payment-page">{request && <BookingCardPayment request={request} onRetry={load}
+    onBack={onBack} logo={logoMobileUrl} email={email} accountPayment
+    title={type==='extension'?'Trip change payment':'Balance payment'}/>}</main>;
+}
+
+function ExtensionProgress({ stage }) {
+  const steps = ['Choose dates','Review request','Pay'];
+  const index = ['quote','insurance','insurance_review','admin_review'].includes(stage) ? 1 :
+    ['payment','active'].includes(stage) ? 2 : 0;
+  return <ol className="trip-change-progress" aria-label="Trip change progress">{steps.map((step,i) =>
+    <li key={step} aria-current={i===index?'step':undefined} className={i<=index?'reached':''}>
+      <span>{i<index ? <CheckCircle2 size={16}/> : i+1}</span>{step}
+    </li>)}</ol>;
 }
 
 function ReturnConfirmationModal({ rental, saving, onClose, onConfirm }) {
@@ -4774,7 +4766,7 @@ function WizardModal({
                 </div>
               )}
               <button className="primary-btn" onClick={startStripeCheckout} disabled={paymentSaving || paymentPaid}>
-                {paymentPaid ? 'Payment Complete' : paymentSaving ? 'Opening Stripe...' : paymentPartiallyPaid ? `Pay Remaining ${money(remainingRentalBalance)}` : 'Pay With Stripe'}
+                {paymentPaid ? 'Payment Complete' : paymentSaving ? 'Loading payment methods…' : paymentPartiallyPaid ? `Pay Remaining ${money(remainingRentalBalance)}` : 'Continue to payment'}
               </button>
             </div>
           )}
@@ -5849,7 +5841,7 @@ function PreviewCheckout({
   const adminManagedBooking = Boolean(adminBookingHandoff?.rental_id);
   const returningAdminPath = adminBookingHandoff?.customer_path === 'returning';
 
-  const inlinePayment = publicBooking && !adminManagedBooking && !paymentPartiallyPaid && !isBookingFlowTestVehicle(vehicle) && total > 0;
+  const inlinePayment = (publicBooking || adminManagedBooking) && !paymentPartiallyPaid && !isBookingFlowTestVehicle(vehicle) && total > 0;
   const [paymentRequest, setPaymentRequest] = useState(null);
   const openingPayment = useRef(false);
   const [paymentPage, setPaymentPage] = useState(() => window.location.hash === '#secure-payment');
@@ -6111,7 +6103,7 @@ function PreviewCheckout({
             {inlinePayment
               ? <button type="button" className="preview-primary-button preview-pay-button" disabled={paymentSaving || !agreementSigned || checkoutExpired || discountSaving} onClick={openPayment}><CreditCard size={18}/> Continue to payment · {money(amountDue)}</button>
               : <>
-            <p className="preview-security-note"><ShieldCheck size={16} /> {isBookingFlowTestVehicle(vehicle) ? 'Internal test checkout records no charge and can never be used for a real vehicle.' : paymentPartiallyPaid ? 'Your previous payment and deposit remain credited. Stripe will collect only this revised-rental balance.' : 'Payment opens Stripe’s secure hosted checkout after every verification step is complete.'}</p>
+            <p className="preview-security-note"><ShieldCheck size={16} /> {isBookingFlowTestVehicle(vehicle) ? 'Internal test checkout records no charge and can never be used for a real vehicle.' : paymentPartiallyPaid ? 'Your previous payment and deposit remain credited. Stripe will collect only this revised-rental balance.' : 'Review the total to complete your booking.'}</p>
             <button className="preview-primary-button preview-pay-button" type="button" onClick={startStripeCheckout} disabled={paymentSaving || !agreementSigned || checkoutExpired}>{paymentSaving ? 'Completing…' : isBookingFlowTestVehicle(vehicle) ? 'Complete no-charge test booking' : paymentPartiallyPaid ? `Pay remaining ${money(amountDue)}` : `Pay ${money(total)} & book trip`} <ChevronRight size={18} /></button>
               </>}
           </PreviewCheckoutSection>
