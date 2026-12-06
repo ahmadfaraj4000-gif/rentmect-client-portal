@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CreditCard, LockKeyhole, Minus, Plus } from 'lucide-react';
+import { ArrowLeft, LockKeyhole } from 'lucide-react';
 import './booking-card-payment.css';
 
 let sdk;
@@ -30,15 +30,18 @@ const appearance = {
 };
 const dollars = new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});
 
-export function BookingCardPayment({ request, onRetry, onBack }) {
-  const [session,setSession] = useState(null);
+function PaymentSkeleton() {
+  return <div role="status" className="booking-card-placeholder final-method-skeleton">
+    <span className="booking-loading-announcement">Loading payment methods…</span>
+    {[0,1,2].map(row => <i key={row} aria-hidden="true"/>)}
+  </div>;
+}
+
+export function BookingCardPayment({request, onRetry, onBack, logo, email, amount}) {
   const [phase,setPhase] = useState('loading');
   const [error,setError] = useState('');
-  const [walletAvailable, setWalletAvailable] = useState(false);
-  const [cardOpen, setCardOpen] = useState(false);
-  const [cardReady, setCardReady] = useState(false);
-  const walletHost = useRef(null);
-  const checkoutRef = useRef(null);
+  const [session,setSession] = useState(null);
+  const [complete,setComplete] = useState(false);
   const host = useRef(null);
   const actions = useRef(null);
   const heading = useRef(null);
@@ -46,109 +49,72 @@ export function BookingCardPayment({ request, onRetry, onBack }) {
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
-    heading.current.focus();
-    return () => { alive.current = false; };
+    window.scrollTo(0,0);
+    heading.current.focus({preventScroll:true});
+    return () => { alive.current=false; };
   }, []);
   useEffect(() => {
-    let active = true, wallet, timer;
-    setWalletAvailable(false);
-    setCardOpen(false);
-    setCardReady(false);
-    setError('');
-    setPhase('loading');
-    setSession(null);
+    let active=true, element, timer;
+    setPhase('loading'); setError(''); setComplete(false); setSession(null);
     function fail(message) {
       if (!active) return;
-      active = false;
+      active=false;
       clearTimeout(timer);
-      actions.current = null;
-      setError(message);
-      setPhase('failed');
+      actions.current=null;
+      setPhase('failed'); setError(message);
     }
     async function mount() {
-      const [Stripe, result] = await Promise.all([loadStripe(), request]);
+      const [Stripe,result] = await Promise.all([loadStripe(),request]);
       if (!active) return;
-      if (!result.session) throw result.error || Error('Return to the booking review to check your reservation.');
-      const next = result.session;
+      if (!result.session) throw result.error || Error('Return to booking review to check your reservation.');
+      const next=result.session;
       setSession(next);
-      const checkout = Stripe(next.publishableKey).initCheckout({clientSecret:next.clientSecret,elementsOptions:{appearance}});
-      checkoutRef.current = checkout;
-      timer = setTimeout(() => fail('Payment options took too long to load. Please retry.'), 30000);
-      const loaded = await checkout.loadActions();
-      if (!active) return;
-      if (loaded.type === 'error') throw Error(loaded.error.message);
-      clearTimeout(timer);
-      actions.current = loaded.actions;
-      wallet = checkout.createExpressCheckoutElement({
-        buttonHeight: 48,
-        layout: { maxColumns: 1, maxRows: 2 },
-        paymentMethods: { applePay: 'auto', googlePay: 'auto', link: 'never' },
+      const checkout=Stripe(next.publishableKey).initCheckout({clientSecret:next.clientSecret,elementsOptions:{appearance}});
+      timer=setTimeout(() => fail('Payment methods took too long to load. Please retry.'),30000);
+      element=checkout.createPaymentElement({
+        layout:{type:'accordion',defaultCollapsed:true,radios:'always',spacedAccordionItems:true},
+        paymentMethodOrder:['card','apple_pay','google_pay','link','klarna'],
+        wallets:{applePay:'auto',googlePay:'auto'},
       });
-      wallet.on('ready', ({availablePaymentMethods}) => {
-        if (active) setWalletAvailable(Boolean(availablePaymentMethods?.applePay || availablePaymentMethods?.googlePay));
-      });
-      wallet.on('loaderror', () => { if (active) setWalletAvailable(false); });
-      wallet.on('confirm', event => { if (active) pay(next, event); });
-      wallet.mount(walletHost.current);
-      setPhase('ready');
+      element.on('change', event => {if (active) setComplete(event.complete);});
+      element.on('loaderror', () => fail('Payment methods could not load. Please retry.'));
+      const ready=new Promise(resolve => element.on('ready',resolve));
+      element.mount(host.current);
+      const loaded=await checkout.loadActions();
+      if (loaded.type==='error') throw Error(loaded.error.message);
+      await ready;
+      if (active) {clearTimeout(timer); actions.current=loaded.actions; setPhase('ready');}
     }
-    mount().catch(err => fail(err.message || 'Secure payment could not load.'));
-    return () => { active = false; clearTimeout(timer); actions.current = null; checkoutRef.current = null; wallet?.destroy(); };
-  }, [request]);
-
-  useEffect(() => {
-    if (!cardOpen || !checkoutRef.current) return;
-    let active = true;
-    const element = checkoutRef.current.createPaymentElement({
-      wallets: { applePay: 'never', googlePay: 'never', link: 'never' },
-    });
-    function failCard() {
-      if (!active) return;
-      setError('Card details could not load. Select Card to try again.');
-      setCardOpen(false);
-    }
-    const timer = setTimeout(failCard, 30000);
-    element.on('ready', () => {
-      clearTimeout(timer);
-      if (active) setCardReady(true);
-    });
-    element.on('loaderror', failCard);
-    element.mount(host.current);
-    return () => { active = false; clearTimeout(timer); element.destroy(); };
-  }, [cardOpen, request]);
-
-  async function pay(currentSession, walletEvent) {
-    if (locked.current || !actions.current || !currentSession) return;
+    mount().catch(err => fail(err.message || 'Payment methods could not load.'));
+    return () => {active=false; clearTimeout(timer); actions.current=null; element?.destroy();};
+  },[request]);
+  async function pay() {
+    if (locked.current || !actions.current || phase!=='ready') return;
     locked.current=true; setPhase('confirming'); setError('');
     try {
-      const result=await actions.current.confirm({ redirect: 'if_required', ...(walletEvent && {expressCheckoutConfirmEvent: walletEvent}) });
+      const result=await actions.current.confirm({redirect:'if_required'});
       if (result.type==='error') throw Error(result.error.message);
-      window.location.assign(currentSession.confirmationUrl);
+      window.location.assign(session.confirmationUrl);
     } catch (err) {
-      if (alive.current) {setError(err.message || 'Payment could not be confirmed.'); setPhase('ready');}
-    } finally { locked.current=false; }
+      if (alive.current) { setError(err.message || 'Payment could not be confirmed.'); setPhase('ready'); }
+    } finally {locked.current=false;}
   }
-
-  return <section className="booking-card-payment secure-payment-screen" data-checkout-section="secure-payment">
-    <button type="button" className="preview-text-button payment-back" disabled={phase==='confirming'} onClick={onBack}>Back to booking review</button>
-    <h1 tabIndex={-1} ref={heading}>Secure payment</h1>
-    {phase==='loading' && <p role="status">Loading payment options…</p>}
-    {session && ['ready', 'confirming'].includes(phase) && <p className="payment-method-total">Due today <strong>{dollars.format(session.amountCents/100)}</strong></p>}
-    <div ref={walletHost} className="wallet-methods" data-visible={walletAvailable && phase === 'ready'} />
-    {session && ['ready','confirming'].includes(phase) && <button type="button" className="card-method-choice"
-      aria-expanded={cardOpen} aria-controls="secure-card-fields" disabled={phase==='confirming'}
-      onClick={() => { setError(''); setCardReady(false); setCardOpen(!cardOpen); }}>
-      <CreditCard size={20} aria-hidden="true"/> Card {cardOpen ? <Minus size={16}/> : <Plus size={16}/>}
-    </button>}
-    <div id="secure-card-fields" hidden={!cardOpen}>
-      {cardOpen && !cardReady && <p role="status">Loading card details…</p>}
-      <div ref={host} className="booking-card-host" />
-    </div>
-    {error && <p role="alert">{error}</p>}
-    {phase==='failed' && <button type="button" className="preview-secondary-button" onClick={onRetry}>Retry secure payment</button>}
-    {cardOpen && cardReady && session && <button type="button" className="preview-primary-button preview-pay-button"
-      disabled={phase==='confirming'} onClick={() => pay(session)}>
-      <LockKeyhole size={17} aria-hidden="true"/>{phase==='confirming' ? 'Confirming payment…' : 'Pay '+dollars.format(session.amountCents/100)+' & book trip'}
-    </button>}
-  </section>;
+  const total=dollars.format(session ? session.amountCents/100 : amount);
+  return <div className="final-payment-inner" data-checkout-section="secure-payment">
+    <header className="final-payment-header"><img src={logo} alt="Rent Me CT"/>
+      <button type="button" disabled={phase==='confirming'} onClick={onBack}><ArrowLeft size={16}/> Back to review</button>
+    </header>
+    <h1 ref={heading} tabIndex={-1}>Payment</h1>
+    <section className="booking-card-payment secure-payment-screen">
+      <p className="payment-method-total">Total due <strong>{total}</strong></p>
+      <p className="receipt-destination"><span>Receipt email</span><strong>{email}</strong></p>
+      {phase==='loading' && <PaymentSkeleton/>}
+      <div ref={host} className="booking-card-host" data-ready={phase==='ready' || phase==='confirming'}/>
+      {error && <p role="alert">{error}</p>}
+      {phase==='failed' ? <button type="button" className="preview-secondary-button" onClick={onRetry}>Retry payment methods</button> :
+        <button type="button" className="preview-primary-button preview-pay-button" disabled={phase!=='ready' || !complete} onClick={pay}>
+          <LockKeyhole size={17}/>{phase==='confirming' ? 'Confirming payment…' : 'Pay '+total+' & book trip'}
+        </button>}
+    </section>
+  </div>;
 }

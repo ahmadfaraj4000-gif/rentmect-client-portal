@@ -29,6 +29,7 @@ import {
   Plus,
   Phone,
   MessageCircle,
+  Shield,
   ShieldCheck,
   Tag,
   Upload,
@@ -2253,10 +2254,6 @@ function loadSavedBookingFromWebsite() {
 
   async function uploadInsurancePacket(items, { extensionRequestId = null } = {}) {
     if (!session?.user?.id || !Array.isArray(items) || !items.length) return false;
-    if (!insurancePacketItemsComplete(items)) {
-      notify('Choose one combined policy file or include both liability and collision files.', 'error');
-      return false;
-    }
     for (const item of items) {
       const validationError = validateDocumentFile(item.file);
       if (validationError) {
@@ -2274,7 +2271,8 @@ function loadSavedBookingFromWebsite() {
       const rental = currentRental || (await createReservationIfNeeded());
       if (!rental?.id) return false;
       const token = await uploadAccessToken();
-      const packetId = crypto.randomUUID();
+      const prior = latestInsurancePacket(currentDocuments.current.filter(doc => doc.rental_id === rental.id), extensionRequestId);
+      const packetId = prior && !prior.coverageComplete && prior.status !== 'rejected' ? prior.id : crypto.randomUUID();
       const rows = [];
       for (const [index, item] of items.entries()) {
         const safeName = item.file.name.replace(/[^a-zA-Z0-9._-]/g, '-');
@@ -2300,8 +2298,9 @@ function loadSavedBookingFromWebsite() {
       const nextDocuments = recordDocumentRows(data);
       await syncRentalDocumentReviewStatus(rental, nextDocuments);
       await maybeMarkReadyForPickup(rental, nextDocuments);
-      notify(`${extensionRequestId ? 'Extension insurance' : 'Insurance'} packet uploaded with ${rows.length} ${rows.length === 1 ? 'file' : 'files'}.`, 'success');
-      if (!extensionRequestId && wizardOpen && wizardStep === 4) setWizardStep(5);
+      const packet = latestInsurancePacket(nextDocuments.filter(doc => doc.rental_id === rental.id), extensionRequestId);
+      notify(packet?.coverageComplete ? 'Insurance coverage uploaded.' : 'File uploaded. Add the other coverage to finish.', 'success');
+      if (packet?.coverageComplete && !extensionRequestId && wizardOpen && wizardStep === 4) setWizardStep(5);
       return true;
     } catch (error) {
       if (uploadedPaths.length) await supabase.storage.from('rental-documents').remove(uploadedPaths);
@@ -3421,7 +3420,7 @@ function loadSavedBookingFromWebsite() {
         if(error)throw error;
       }}>
       {licenseUploaded?<section className="panel"><h3>Driver’s license uploaded</h3><p>Your license is on file.</p></section>:<UploadCard title="Driver’s license" text="Upload a clear image or PDF of your driver’s license." icon={Upload} onUpload={event=>uploadDocument(event,'license')} busy={Boolean(documentUploadBusy.license)}/>}
-      {insuranceUploaded?<section className="panel"><h3>Insurance uploaded</h3><p>Your declaration page is saved for this rental.</p></section>:<InsurancePacketUploader title="Insurance declaration page" busy={Boolean(documentUploadBusy.insurance)} onUpload={uploadInsurancePacket}/>}
+      {insuranceUploaded?<section className="panel"><h3>Insurance uploaded</h3><p>Your declaration page is saved for this rental.</p></section>:<InsurancePacketUploader packet={currentInsurancePacket} title="Insurance declaration page" busy={Boolean(documentUploadBusy.insurance)} onUpload={uploadInsurancePacket}/>}
     </MerchantDocumentUpload></Suspense>;
   }
 
@@ -3479,6 +3478,7 @@ function loadSavedBookingFromWebsite() {
           startIdentityVerification={() => callStripeIdentity('create_identity_verification', true)}
           refreshIdentityVerification={refreshIdentityVerification}
           uploadDocument={uploadDocument}
+          insurancePacket={currentInsurancePacket}
           uploadInsurancePacket={uploadInsurancePacket}
           uploadProgress={uploadProgress}
           documentUploadBusy={documentUploadBusy}
@@ -3715,7 +3715,7 @@ function loadSavedBookingFromWebsite() {
                         <InsurancePacketUploader
                           compact
                           busy={Boolean(documentUploadBusy.extensionInsurance)}
-                          submitLabel="Upload New Extension Packet"
+                          packet={extensionInsurancePacket}
                           onUpload={(items) => uploadInsurancePacket(items, { extensionRequestId: openExtensionRequest.id })}
                         />
                       </div>}
@@ -3902,6 +3902,7 @@ function loadSavedBookingFromWebsite() {
                 {!insuranceUploaded && (
                   <div className="insurance-upload-card">
                     <InsurancePacketUploader
+                      packet={currentInsurancePacket}
                       title={insuranceRejected ? 'Replace Insurance Packet' : 'Upload Insurance Packet'}
                       busy={Boolean(documentUploadBusy.insurance)}
                       onUpload={uploadInsurancePacket}
@@ -4141,6 +4142,7 @@ function loadSavedBookingFromWebsite() {
           startIdentityVerification={startIdentityVerification}
           refreshIdentityVerification={refreshIdentityVerification}
           uploadDocument={uploadDocument}
+          insurancePacket={currentInsurancePacket}
           uploadInsurancePacket={uploadInsurancePacket}
           uploadProgress={uploadProgress}
           documentUploadBusy={documentUploadBusy}
@@ -4377,6 +4379,7 @@ function WizardModal({
   refreshIdentityVerification,
   uploadDocument,
   uploadInsurancePacket,
+  insurancePacket,
   uploadProgress,
   documentUploadBusy,
   licenseUploaded,
@@ -4780,7 +4783,7 @@ function WizardModal({
                   ? 'Insurance is uploaded for this rental. Rent Me CT will review it before vehicle release.'
                   : 'Upload your insurance declaration page showing the policyholder, active dates, and coverage. Other insurance documents will be rejected.'}
               </p>
-              <InsurancePacketUploader checkout saved={insuranceUploaded} busy={Boolean(documentUploadBusy.insurance)}
+              <InsurancePacketUploader packet={insurancePacket} checkout saved={insuranceUploaded} busy={Boolean(documentUploadBusy.insurance)}
                 progress={uploadProgress.insurance} onUpload={(items) => { setWizardReminder(null); return uploadInsurancePacket(items); }} />
             </div>
           )}
@@ -5075,64 +5078,58 @@ function InsuranceOptionsPanel({ insuranceCoverage, setInsuranceCoverage }) {
   </div>;
 }
 
-function InsurancePacketUploader({ title = 'Insurance packet', busy = false, compact = false, submitLabel = 'Upload Insurance Packet', onUpload, checkout = false, saved = false, progress = 0 }) {
-  const [items, setItems] = useState([]);
-  const [editing, setEditing] = useState(null);
+function InsurancePacketUploader({ title='Insurance packet', busy=false, onUpload, checkout=false, packet, saved=false, progress=0 }) {
+  const [files, setFiles] = useState([]);
+  const [classified, setClassified] = useState([]);
+  const [saving, setSaving] = useState(false);
+  const [uploadError,setUploadError] = useState('');
+  const lock = useRef(false);
   const dialog = useRef(null);
-  const choices = [
-    ['collision', 'Collision', 'Damage to the rental vehicle'],
-    ['liability', 'Liability', 'Injury or damage to others'],
-    ['combined', 'Combined coverage', 'Both collision and liability in this file'],
-    ['other', 'Supporting document', 'Additional paperwork for your policy'],
-  ];
-  function chooseFiles(event) {
-    const added = Array.from(event.target.files || []).filter(file => !items.some(item =>
-      item.file.name === file.name && item.file.size === file.size && item.file.lastModified === file.lastModified));
-    if (added.length) {
-      setItems([...items, ...added.map(file => ({file, coverageType: ''}))]);
-      setEditing(added[0]);
-    }
+  const file = files[classified.length];
+  const priorTypes = packet?.status !== 'rejected' ? packet?.documents.map(doc => doc.insurance_coverage_type) || [] : [];
+  const missing = !packet?.coverageComplete && (priorTypes.includes('collision') ? 'liability' : priorTypes.includes('liability') ? 'collision' : '');
+  function pick(event) {
+    setUploadError('');
+    setFiles(Array.from(event.target.files || []));
+    setClassified([]);
     event.target.value = '';
   }
   useEffect(() => {
-    if (editing && !dialog.current.open) dialog.current.showModal();
-    if (!editing && dialog.current.open) dialog.current.close();
-  }, [editing]);
-  function selectCoverage(coverageType) {
-    const updated = items.map(item => item.file === editing ? {...item, coverageType} : item);
-    setItems(updated);
-    setEditing(updated.find(item => !item.coverageType)?.file || null);
+    if (file && !dialog.current.open) dialog.current.showModal();
+    if (!file && dialog.current.open) dialog.current.close();
+  }, [file]);
+  async function choose(coverageType) {
+    if (lock.current) return;
+    const next = [...classified,{file,coverageType}];
+    if (next.length < files.length) { setClassified(next); return; }
+    lock.current = true;
+    setUploadError('');
+    setSaving(true);
+    try {
+      if (await onUpload(next)) { setFiles([]); setClassified([]); }
+      else setUploadError('Upload did not finish. Check the file and select its coverage to retry.');
+    } finally { lock.current=false; setSaving(false); }
   }
-  async function submit() {
-    if (busy || !insurancePacketItemsComplete(items)) return;
-    const uploaded = await onUpload?.(items);
-    if (uploaded) setItems([]);
-  }
-  const complete = insurancePacketItemsComplete(items);
-  return <div className={`insurance-packet-uploader ${compact ? 'compact' : ''} ${checkout ? 'checkout-packet' : ''}`}>
-    {checkout ? <PreviewUploadCard title={title} text="Choose one combined policy or separate liability and collision files. Up to 10 MB per file." complete={saved} busy={busy} progress={progress} multiple pending={items.length > 0} onUpload={chooseFiles} /> : <>
-    {!compact && <div className="insurance-packet-heading"><ShieldCheck size={19}/><div><strong>{title}</strong><span>Upload one combined policy file, or separate liability and collision files.</span></div></div>}
-    <label className="secondary-btn insurance-packet-file-picker"><Upload size={16}/> {items.length ? 'Add more files' : 'Choose Insurance Files'}<input type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp" disabled={busy} onChange={chooseFiles} hidden/></label></>}
-    {items.length > 0 && <div className="insurance-packet-files">
-      {items.map((item, index) => <div className="packet-file-row" key={`${item.file.name}-${item.file.lastModified}-${index}`}>
-        <span title={item.file.name}>{item.file.name}</span>
-        <button type="button" className="coverage-edit" disabled={busy} onClick={() => setEditing(item.file)} aria-label={`Change coverage for ${item.file.name}`}>
-          {choices.find(([value]) => value === item.coverageType)?.[1] || 'Choose coverage'}
-        </button>
-        <button type="button" className="link-btn" aria-label={`Remove ${item.file.name}`} disabled={busy} onClick={() => setItems((current) => current.filter((_, i) => i !== index))}>Remove</button>
-      </div>)}
-    </div>}
-    <dialog ref={dialog} className="coverage-dialog" aria-label="Choose insurance coverage" onCancel={() => setEditing(null)}>
-      {editing && <>
-        <div className="coverage-heading"><ShieldCheck aria-hidden="true"/><button type="button" aria-label="Close coverage choices" onClick={() => setEditing(null)}><X size={20}/></button></div>
-        <h2>What does this file cover?</h2><p>{editing.name}</p>
-        {choices.map(([value, label, detail]) => <button type="button" className="coverage-choice" key={value} onClick={() => selectCoverage(value)}>
-          <strong>{label}</strong><small>{detail}</small>
-        </button>)}
+  const choices = [
+    ['combined','Liability and collision','Both coverages appear in this file.',ShieldCheck],
+    ['liability','Liability only','Covers injury or damage to others.',Shield],
+    ['collision','Collision only','Covers damage to the rental vehicle.',Car],
+  ];
+  return <div className={'insurance-packet-uploader'+(checkout?' checkout-packet':'')}>
+    <PreviewUploadCard title={missing ? 'Add '+missing+' coverage' : title}
+      text={missing ? 'Your first file is saved. Choose the file for the remaining coverage.' : 'Choose your policy file, then tell us what it covers.'}
+      complete={saved} busy={busy || saving} progress={progress} multiple onUpload={pick} />
+    <dialog ref={dialog} className="coverage-dialog" aria-label="Choose insurance coverage"
+      onCancel={event => { if (saving) event.preventDefault(); else setFiles([]); }}>
+      {file && <>
+        <div className="coverage-heading"><ShieldCheck aria-hidden="true"/><button type="button" disabled={saving} aria-label="Close coverage choices" onClick={() => setFiles([])}><X size={20}/></button></div>
+        <h2>What does this file cover?</h2><p>{file.name}{files.length>1 && ' · '+(classified.length+1)+' of '+files.length}</p>
+        {choices.map(([value,label,detail,Icon]) => <button type="button" key={value} className={'coverage-choice coverage-'+value}
+          disabled={saving} onClick={() => choose(value)}><Icon size={22} aria-hidden="true"/><span><strong>{label}</strong><small>{detail}</small></span></button>)}
+        {uploadError && <p role="alert">{uploadError}</p>}
+        {saving && <p role="status">Uploading insurance… {progress}%</p>}
       </>}
     </dialog>
-    {items.length > 0 && <small className={complete ? 'insurance-packet-ready' : 'form-error'}>{complete ? 'Packet includes the required liability and collision coverage files.' : 'Label one file as combined coverage, or label separate liability and collision files.'}</small>}
-    {items.length > 0 && <button type="button" className="primary-btn" disabled={busy || !complete} onClick={submit}>{busy ? 'Uploading packet…' : submitLabel}</button>}
   </div>;
 }
 
@@ -5763,6 +5760,7 @@ function PreviewCheckout({
   refreshIdentityVerification,
   uploadDocument,
   uploadInsurancePacket,
+  insurancePacket,
   uploadProgress,
   documentUploadBusy,
   licenseUploaded,
@@ -5807,19 +5805,37 @@ function PreviewCheckout({
 
   const inlinePayment = publicBooking && !adminManagedBooking && !paymentPartiallyPaid && !isBookingFlowTestVehicle(vehicle) && total > 0;
   const [paymentRequest, setPaymentRequest] = useState(null);
+  const openingPayment = useRef(false);
+  const [paymentPage, setPaymentPage] = useState(() => window.location.hash === '#secure-payment');
+  useEffect(() => {
+    const onHistory = () => setPaymentPage(window.location.hash === '#secure-payment');
+    window.addEventListener('hashchange', onHistory);
+    return () => window.removeEventListener('hashchange', onHistory);
+  }, []);
+  function backToReview() {
+    window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+    setPaymentPage(false);
+    setActiveSection('payment');
+  }
   const paymentKey = currentRental?.id + ':' + total;
   useEffect(() => {
     if (inlinePayment && activeSection === 'payment' && agreementSigned) preloadStripe();
   }, [inlinePayment, activeSection, agreementSigned]);
   function openPayment() {
-    if (paymentSaving) return;
-    const result = startStripeCheckout('inline').then(session => ({session}), error => ({error}));
-    setPaymentRequest({key: paymentKey, result});
-    setActiveSection('secure-payment');
+    if (paymentSaving || openingPayment.current) return;
+    openingPayment.current = true;
+    if (window.location.hash !== '#secure-payment') window.location.hash = 'secure-payment';
+    setPaymentPage(true);
+    const result = startStripeCheckout('inline').then(session => ({session}), error => ({error}))
+      .finally(() => { openingPayment.current=false; });
+    setPaymentRequest({key:paymentKey,result});
   }
   useEffect(() => {
-    if (activeSection === 'secure-payment' && (!inlinePayment || paymentRequest?.key !== paymentKey)) setActiveSection('payment');
-  }, [activeSection, inlinePayment, paymentKey, paymentRequest, setActiveSection]);
+    if (paymentPage && paymentRequest && paymentRequest.key !== paymentKey) backToReview();
+    else if (paymentPage && !paymentRequest && inlinePayment && documentsComplete && contactStepCompleted &&
+      identityVerified && agreementSigned && !checkoutExpired && !paymentPaid && currentRental?.id) openPayment();
+  }, [paymentPage, paymentRequest, inlinePayment, documentsComplete, contactStepCompleted, identityVerified,
+    agreementSigned, checkoutExpired, paymentPaid, paymentKey, currentRental?.id]);
 
   const previousDocumentsComplete = useRef(false);
   useEffect(() => {
@@ -5889,14 +5905,18 @@ function PreviewCheckout({
     return <CheckoutExpiredScreen reservationForm={reservationForm} />;
   }
 
+  if (paymentPage && paymentRequest?.key === paymentKey && inlinePayment) {
+    return <main className="final-payment-page">
+      <BookingCardPayment request={paymentRequest.result} onRetry={openPayment} onBack={backToReview}
+        logo={logoMobileUrl} email={userEmail} amount={amountDue}/>
+    </main>;
+  }
+
   return (
     <div className="preview-checkout-shell">
       <PreviewTopbar />
       <main className="preview-checkout-layout">
         <section className="preview-checkout-column">
-          {activeSection === 'secure-payment' && paymentRequest?.key === paymentKey && inlinePayment ? (
-            <BookingCardPayment request={paymentRequest.result} onRetry={openPayment} onBack={() => setActiveSection('payment')} />
-          ) : <>
           <div className="preview-page-heading preview-signed-in-heading">
             <div>
               <p className="eyebrow">Verify & pay</p>
@@ -5981,7 +6001,7 @@ function PreviewCheckout({
           <PreviewCheckoutSection sectionKey="documents" number="3" title="Driver documents" summary={documentsComplete ? `${licenseUploaded && returningAdminPath ? 'Saved license reused' : 'License uploaded'} • Insurance uploaded` : `${licenseUploaded ? (returningAdminPath ? 'Saved license reused' : 'License uploaded') : 'License required'} • ${insuranceUploaded ? 'Insurance uploaded' : 'Insurance required'}`} completed={documentsComplete} open={activeSection === 'documents'} onOpen={() => setActiveSection('documents')}>
             <div className="preview-upload-grid">
               <PreviewUploadCard title="Driver license" text="PDF, JPEG, PNG, or WebP up to 10 MB. Reused for future rentals." complete={licenseUploaded} busy={Boolean(documentUploadBusy.license)} progress={uploadProgress.license} onUpload={(event) => uploadDocument(event, 'license')} />
-              <InsurancePacketUploader checkout saved={insuranceUploaded} busy={Boolean(documentUploadBusy.insurance)} progress={uploadProgress.insurance} onUpload={uploadInsurancePacket} />
+              <InsurancePacketUploader packet={insurancePacket} checkout saved={insuranceUploaded} busy={Boolean(documentUploadBusy.insurance)} progress={uploadProgress.insurance} onUpload={uploadInsurancePacket} />
             </div>
           </PreviewCheckoutSection>
 
@@ -6036,13 +6056,12 @@ function PreviewCheckout({
               <div className="preview-payment-total"><span>{paymentPartiallyPaid ? 'Remaining rental balance' : 'Total due today'}</span><strong>{money(amountDue)}</strong></div>
             </div>
             {inlinePayment
-              ? <button type="button" className="preview-primary-button preview-pay-button" disabled={paymentSaving || !agreementSigned || checkoutExpired || discountSaving} onClick={openPayment}><CreditCard size={18}/> Continue to secure payment</button>
+              ? <button type="button" className="preview-primary-button preview-pay-button" disabled={paymentSaving || !agreementSigned || checkoutExpired || discountSaving} onClick={openPayment}><CreditCard size={18}/> Continue to payment · {money(amountDue)}</button>
               : <>
             <p className="preview-security-note"><ShieldCheck size={16} /> {isBookingFlowTestVehicle(vehicle) ? 'Internal test checkout records no charge and can never be used for a real vehicle.' : paymentPartiallyPaid ? 'Your previous payment and deposit remain credited. Stripe will collect only this revised-rental balance.' : 'Payment opens Stripe’s secure hosted checkout after every verification step is complete.'}</p>
             <button className="preview-primary-button preview-pay-button" type="button" onClick={startStripeCheckout} disabled={paymentSaving || !agreementSigned || checkoutExpired}>{paymentSaving ? 'Completing…' : isBookingFlowTestVehicle(vehicle) ? 'Complete no-charge test booking' : paymentPartiallyPaid ? `Pay remaining ${money(amountDue)}` : `Pay ${money(total)} & book trip`} <ChevronRight size={18} /></button>
               </>}
           </PreviewCheckoutSection>
-          </>}
         </section>
 
         <PreviewTripSummary taxRate={currentRental ? currentRental.contract_sales_tax_rate : estimate?.taxRate} tourism={Number(currentRental?.tourism_surcharge ?? estimate?.tourism ?? 0)} reservationForm={reservationForm} rentalTotal={rentalTotal} serviceFeeTotal={serviceFeeTotal} taxAmount={taxAmount} securityDeposit={securityDeposit} depositWaived={depositWaived} total={total} secondsRemaining={checkoutSecondsRemaining} expired={checkoutExpired} vehicle={vehicle} under25={Boolean(currentRental?.under_25_deposit_adjustment_type || estimate?.under25)} />
@@ -6065,25 +6084,11 @@ function PreviewCheckoutSection({ sectionKey, number, title, summary, completed,
 }
 
 function PreviewUploadCard({ title, text, complete, busy = false, progress = 0, multiple = false, pending = false, onUpload }) {
-  const [showSources, setShowSources] = useState(false);
   const files = useRef(null);
-  const photos = useRef(null);
-  const camera = useRef(null);
   const uploaded = complete && !busy && !pending;
   const progressText = progress === 100 ? '100% uploaded · Saving…' : `Uploading ${progress}%`;
-  function openFilePicker() {
-    if (window.matchMedia('(pointer: coarse), (max-width: 700px)').matches || navigator.maxTouchPoints > 1) {
-      setShowSources(true);
-    }
-    files.current.click();
-  }
-  function pick(event) {
-    if (!event.target.files?.length) return;
-    setShowSources(false);
-    onUpload(event);
-  }
   return <div className="checkout-file-picker">
-    <button type="button" className={`preview-upload-card ${uploaded ? 'complete' : ''}`} onClick={openFilePicker} disabled={busy}
+    <button type="button" className={`preview-upload-card ${uploaded ? 'complete' : ''}`} onClick={() => files.current.click()} disabled={busy}
       aria-label={`${uploaded ? 'Replace' : pending ? 'Add files to' : 'Upload'} ${title.toLowerCase()}`}>
       {uploaded ? <CheckCircle2 size={25} aria-hidden="true" /> : <Upload size={25} aria-hidden="true" />}
       <strong>{uploaded ? `${title} uploaded` : title}</strong>
@@ -6091,13 +6096,7 @@ function PreviewUploadCard({ title, text, complete, busy = false, progress = 0, 
       {busy && <progress aria-label={`${title} upload progress`} value={progress} max="100" />}
       <em role="status">{busy ? progressText : pending ? 'Add more files' : uploaded ? multiple ? 'Replace insurance files' : 'Replace license' : multiple ? 'Choose files' : 'Choose file'}</em>
     </button>
-    {showSources && <div className="upload-source-options" role="group" aria-label={`Choose a source for ${title.toLowerCase()}`}>
-      <button type="button" onClick={() => photos.current.click()}>Photo library</button>
-      <button type="button" onClick={() => camera.current.click()}>Take a photo</button>
-    </div>}
-    <input type="file" hidden ref={files} aria-label={title} multiple={multiple} accept="image/*,application/pdf" onChange={pick} disabled={busy} />
-    <input type="file" hidden ref={photos} aria-label={`${title} photos`} multiple={multiple} accept="image/jpeg,image/png,image/webp" onChange={pick} disabled={busy} />
-    <input type="file" hidden ref={camera} aria-label={`${title} camera`} accept="image/jpeg" capture="environment" onChange={pick} disabled={busy} />
+    <input type="file" hidden ref={files} aria-label={title} multiple={multiple} accept="image/*,application/pdf" onChange={onUpload} disabled={busy} />
   </div>;
 }
 
@@ -7127,12 +7126,6 @@ function latestDocument(documents, type) {
   return documents
     .filter((doc) => doc.document_type === type)
     .sort((a, b) => new Date(b.updated_at || b.created_at || 0) - new Date(a.updated_at || a.created_at || 0))[0];
-}
-
-function insurancePacketItemsComplete(items = []) {
-  if (items.some(item => !item.coverageType)) return false;
-  const coverage = new Set(items.map((item) => item.coverageType));
-  return coverage.has('combined') || (coverage.has('liability') && coverage.has('collision'));
 }
 
 function latestInsurancePacket(documents = [], extensionRequestId = null) {
