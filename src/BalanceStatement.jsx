@@ -39,13 +39,13 @@ export default function BalanceStatement({ client, rentalId, rental, checkout, r
     <h3>{rental?.vehicles?.name || 'Your rental balance'}</h3>
     {rental && <p>{rental.pickup_date} – {rental.return_date}</p>}
     {confirming && <p role="status">Checking your Stripe payment…</p>}
-    {!statement && !error && !confirming && <p role="status">Loading your balance…</p>}
+    {!statement && !error && !confirming && <div role="status" className="booking-card-placeholder trip-quote-skeleton"><span className="booking-loading-announcement">Loading your balance…</span><i/><i/><i/></div>}
     {statement && <>
       <p><strong>{Number(statement.due) > 0 ? 'Balance due' : 'Paid in full'} · {currency.format(statement.due)}</strong></p>
       <details open={Number(statement.due) > 0}><summary>Itemized statement</summary>
         <pre style={{whiteSpace:'pre-wrap', overflowWrap:'anywhere', fontFamily:'inherit'}}>{statement.statement.replace(/^Rental sales tax:/m, 'Rental sales tax'+taxRateSuffix(rental?.contract_sales_tax_rate)+':')}</pre>
       </details>
-      {statement.targets.filter(target => Number(target.amount) >= 0.50).map(target => <button className="primary-btn" type="button" key={target.id} disabled={busy || confirming} onClick={() => review(target)}>Pay {target.label} · {currency.format(target.amount)} with Stripe</button>)}
+      {statement.targets.filter(target => Number(target.amount) >= 0.50).map(target => <button className="primary-btn" type="button" key={target.id} disabled={busy || confirming} onClick={() => review(target)}>Pay {target.label} · {currency.format(target.amount)}</button>)}
       {statement.targets.some(target => Number(target.amount) > 0 && Number(target.amount) < 0.50) && <p>For an item under $0.50, contact Rent Me CT to settle it.</p>}
     </>}
     {error && <p role="alert">{error}</p>}

@@ -73,3 +73,15 @@
 .final-discount button:active {background:black}
 .final-discount button:disabled {opacity:.55}
 .payment-discount-result {justify-content:space-between;color:#123d2a}
+.trip-change-progress {display:flex;flex-wrap:wrap;gap:.6rem 1rem;list-style:none;padding:0;margin:.75rem 0 1rem}
+.trip-change-progress li {display:flex;align-items:center;gap:.4rem;font-size:.85rem;color:#546159}
+.trip-change-progress li span {display:grid;place-items:center;width:24px;height:24px;border:1px solid #b7c2bc;border-radius:50%}
+.trip-change-progress li.reached span {background:#173c29;color:white;border-color:#173c29}
+.trip-change-progress [aria-current] {font-weight:700;color:#142a1d}
+.trip-change-note summary,.extension-availability-card details summary {padding:.65rem 0;cursor:pointer;font-weight:600}
+.trip-quote-total {display:flex;justify-content:space-between;align-items:center;gap:1rem}
+.trip-quote-total strong {font-size:1.35rem}
+.trip-quote-skeleton {grid-template-columns:1fr;gap:8px;padding:12px 0}
+.trip-quote-skeleton i {height:16px;border-radius:6px}
+.trip-quote-skeleton i:last-child {width:65%}
+.extension-request-form .primary-btn:active,.secure-payment-screen button:active,.extension-alternative:active {background:#000;color:#fff}
