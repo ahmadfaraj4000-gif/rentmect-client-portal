@@ -1,3 +1,4 @@
+import { BookingCardPayment } from './BookingCardPayment.jsx';
 import { transferRentalDocument } from './documentTransfer.js';
 import { agreementCopy, agreementMarkup, taxRateSuffix } from './agreementCopy.js';
 import { additionalChargeBalance } from './additionalChargeBalance.js';
@@ -413,9 +414,6 @@ function App() {
     if (returningFromStripePayment !== 'stripe_success') return;
 
     async function reconcileStripeReturn() {
-      const confirmingExtensionPayment = extensionRequests.some((request) =>
-        request.status === 'approved_pending_payment' && request.payment_status === 'pending'
-      );
       if (!stripeCheckoutSessionId) {
         const returnUrl = new URL(window.location.href);
         const chargeId = returnUrl.searchParams.get('charge') || '';
@@ -457,7 +455,7 @@ function App() {
         setCheckoutExpiresAt(null);
         const showBookingConfirmation = bookingPreviewCheckoutMode && !billingLink && data?.targetType === 'rental';
         setCheckoutIntent(showBookingConfirmation);
-        const extensionPaymentConfirmed = data?.targetType === 'extension' || (!billingLink && confirmingExtensionPayment);
+        const extensionPaymentConfirmed = data?.targetType === 'extension';
         setStatementRevision(value => value + 1);
         setActiveTab(extensionPaymentConfirmed ? 'overview' : 'payment');
         if (extensionPaymentConfirmed) setTripManagerOpen(true);
@@ -2894,7 +2892,7 @@ function loadSavedBookingFromWebsite() {
     return result;
   }
 
-  async function startStripeCheckout() {
+  async function startStripeCheckout(presentation) {
     if (paymentSaving || balanceConfirmationFailed) return;
 
     setPaymentSaving(true);
@@ -2955,6 +2953,7 @@ function loadSavedBookingFromWebsite() {
     const bookingId = pendingBookingId || getBookingIdFromUrl();
     const returnUrl = new URL(window.location.href);
     returnUrl.hash = '';
+    for (const key of ['abandonToken', 'payment_intent', 'payment_intent_client_secret', 'redirect_status', 'session_id']) returnUrl.searchParams.delete(key);
     returnUrl.searchParams.delete('identity');
     returnUrl.searchParams.delete('guided');
     returnUrl.searchParams.delete('payment');
@@ -2982,33 +2981,26 @@ function loadSavedBookingFromWebsite() {
           action: 'create_checkout',
           targetType: 'rental',
           rentalId: rental.id,
+          ...(presentation === 'inline' ? {presentation:'inline'} : {}),
           successUrl: successUrl.toString(),
           cancelUrl: cancelUrl.toString(),
         };
 
-    const checkoutResponse = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/stripe-web-hook`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        apikey: import.meta.env.VITE_SUPABASE_ANON_KEY,
-        Authorization: `Bearer ${session.access_token}`,
-      },
-      body: JSON.stringify(checkoutPayload),
-    });
-    const data = await checkoutResponse.json().catch(() => null);
-    const error = checkoutResponse.ok ? null : new Error(data?.error || `Stripe checkout failed with ${checkoutResponse.status}.`);
-
-    setPaymentSaving(false);
-
-    if (error || data?.error) {
-      console.error('Stripe checkout failed', {
-        status: checkoutResponse.status,
-        response: data,
-        message: error?.message || data?.error,
+    let data;
+    try {
+      const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/stripe-web-hook`, {
+        method:'POST',
+        headers:{'Content-Type':'application/json', apikey:import.meta.env.VITE_SUPABASE_ANON_KEY, Authorization:`Bearer ${session.access_token}`},
+        body:JSON.stringify(checkoutPayload),
+        signal:AbortSignal.timeout(45000),
       });
-      notify(data?.error || error?.message || 'Stripe checkout could not be started.');
+      data = await response.json();
+      if (!response.ok || data?.error) throw Error(data?.error || 'Stripe checkout could not be started.');
+    } catch (error) {
+      if (presentation==='inline') throw error;
+      notify(error.message || 'Stripe checkout could not be started.');
       return;
-    }
+    } finally { setPaymentSaving(false); }
 
     if (data?.noPaymentRequired) {
       await loadPortalData(session.user.id, { silent: true });
@@ -3016,6 +3008,10 @@ function loadSavedBookingFromWebsite() {
       return;
     }
 
+    if (presentation==='inline' && data?.clientSecret && data?.sessionId && data?.publishableKey) {
+      successUrl.searchParams.set('session_id',data.sessionId);
+      return {...data,confirmationUrl:successUrl.toString()};
+    }
     if (!data?.url) {
       notify('Stripe checkout did not return a payment link.');
       return;
@@ -3408,6 +3404,7 @@ function loadSavedBookingFromWebsite() {
           </div>
         )}
         <PreviewCheckout
+          publicBooking={cars2BookingHandoff}
           activeSection={previewCheckoutSection}
           setActiveSection={setPreviewCheckoutSection}
           reservationForm={reservationForm}
@@ -5675,6 +5672,7 @@ function PreviewTopbar({ onBack, label = 'Rent Me CT' }) {
 }
 
 function PreviewCheckout({
+  publicBooking,
   activeSection,
   setActiveSection,
   reservationForm,
@@ -5927,6 +5925,7 @@ function PreviewCheckout({
                 <strong>−{money(currentRental.discount_amount)}</strong>
               </div>
             ) : (
+              <details className="booking-promo"><summary>Add a promo code</summary>
               <div className="preview-discount-entry">
                 <label htmlFor="previewDiscountCode">Promotion or discount code</label>
                 <div>
@@ -5947,7 +5946,7 @@ function PreviewCheckout({
                   </button>
                 </div>
                 {!currentRental?.id && <small>Finish the contact section first, then apply your code before payment.</small>}
-              </div>
+              </div></details>
             )}
             {Number(currentRental?.manual_discount_amount || 0) > 0 && <div className="preview-discount-applied manual-adjustment" role="status">
               <span><strong>Manual reservation discount ({manualDiscountDescriptor(currentRental)})</strong></span>
@@ -5962,8 +5961,12 @@ function PreviewCheckout({
               {paymentPartiallyPaid && <div className="discount-row"><span>Payments already received</span><strong>−{money(netRentalPaid)}</strong></div>}
               <div className="preview-payment-total"><span>{paymentPartiallyPaid ? 'Remaining rental balance' : 'Total due today'}</span><strong>{money(amountDue)}</strong></div>
             </div>
+            {publicBooking && !adminManagedBooking && !paymentPartiallyPaid && !isBookingFlowTestVehicle(vehicle) && total>0
+              ? <BookingCardPayment key={currentRental?.id+':'+total} start={startStripeCheckout} disabled={!agreementSigned || checkoutExpired || discountSaving}/>
+              : <>
             <p className="preview-security-note"><ShieldCheck size={16} /> {isBookingFlowTestVehicle(vehicle) ? 'Internal test checkout records no charge and can never be used for a real vehicle.' : paymentPartiallyPaid ? 'Your previous payment and deposit remain credited. Stripe will collect only this revised-rental balance.' : 'Payment opens Stripe’s secure hosted checkout after every verification step is complete.'}</p>
             <button className="preview-primary-button preview-pay-button" type="button" onClick={startStripeCheckout} disabled={paymentSaving || !agreementSigned || checkoutExpired}>{paymentSaving ? 'Completing…' : isBookingFlowTestVehicle(vehicle) ? 'Complete no-charge test booking' : paymentPartiallyPaid ? `Pay remaining ${money(amountDue)}` : `Pay ${money(total)} & book trip`} <ChevronRight size={18} /></button>
+              </>}
           </PreviewCheckoutSection>
         </section>
 
