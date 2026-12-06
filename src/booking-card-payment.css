@@ -28,7 +28,7 @@
 .checkout-section-toggle { display:grid; place-items:center; width:26px; height:26px; border:1px solid #cedbd3; border-radius:50%; color:#204a33; background:#f4f8f5; }
 .booking-promo summary { display:flex; align-items:center; gap:8px; }
 .booking-promo summary::-webkit-details-marker { display:none; }
-.coverage-dialog { width:min(92vw,420px); box-sizing:border-box; max-height:85dvh; overflow:auto; padding:24px; border:1px solid #cedbd3; border-radius:18px; background:#fff; color:#17271d; box-shadow:0 20px 64px #102d2330; }
+.coverage-dialog { position:fixed; inset:0; margin:auto; width:min(92vw,420px); box-sizing:border-box; max-height:85dvh; overflow:auto; padding:24px; border:1px solid #cedbd3; border-radius:18px; background:#fff; color:#17271d; box-shadow:0 20px 64px #102d2330; }
 .coverage-dialog::backdrop { background:#10271ec4; }
 .coverage-heading { display:flex; align-items:center; justify-content:space-between; color:#245639; }
 .coverage-heading button, .coverage-edit { border:1px solid #cad9cf; background:#f3f7f4; color:#214932; padding:8px; border-radius:8px; cursor:pointer; }
@@ -58,5 +58,9 @@
 .coverage-choice span { display:grid; gap:3px; }
 .coverage-choice strong { font-size:16px; }
 .coverage-choice small { color:#4c6054; }
-.coverage-dialog .coverage-combined { background:#173e2b; color:white; border-color:#173e2b; margin:18px 0 14px; }
-.coverage-combined small { color:#d4e5d8; }
+.coverage-dialog .coverage-choice { background:#fff; }
+.coverage-dialog .coverage-combined { border-width:2px; margin:18px 0 14px; }
+.coverage-dialog button:active, .coverage-dialog .coverage-choice[data-saving="true"] {
+  background:#000; border-color:#000; color:white; opacity:1;
+}
+.coverage-dialog button:active small, .coverage-dialog .coverage-choice[data-saving="true"] small { color:white; }
