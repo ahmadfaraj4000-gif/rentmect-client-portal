@@ -60,7 +60,7 @@
 .coverage-choice small { color:#4c6054; }
 .coverage-dialog .coverage-choice { background:#fff; }
 .coverage-dialog .coverage-combined { border-width:2px; margin:18px 0 14px; }
-.coverage-dialog button:active, .coverage-dialog .coverage-choice[data-saving="true"] {
+.coverage-dialog button:active {
   background:#000; border-color:#000; color:white; opacity:1;
 }
-.coverage-dialog button:active small, .coverage-dialog .coverage-choice[data-saving="true"] small { color:white; }
+.coverage-dialog button:active small { color:white; }

@@ -3420,7 +3420,7 @@ function loadSavedBookingFromWebsite() {
         if(error)throw error;
       }}>
       {licenseUploaded?<section className="panel"><h3>Driver’s license uploaded</h3><p>Your license is on file.</p></section>:<UploadCard title="Driver’s license" text="Upload a clear image or PDF of your driver’s license." icon={Upload} onUpload={event=>uploadDocument(event,'license')} busy={Boolean(documentUploadBusy.license)}/>}
-      {insuranceUploaded?<section className="panel"><h3>Insurance uploaded</h3><p>Your declaration page is saved for this rental.</p></section>:<InsurancePacketUploader packet={currentInsurancePacket} title="Insurance declaration page" busy={Boolean(documentUploadBusy.insurance)} onUpload={uploadInsurancePacket}/>}
+      {insuranceUploaded?<section className="panel"><h3>Insurance uploaded</h3><p>Your declaration page is saved for this rental.</p></section>:<InsurancePacketUploader packet={currentInsurancePacket} title="Insurance declaration page" progress={uploadProgress.insurance} busy={Boolean(documentUploadBusy.insurance)} onUpload={uploadInsurancePacket}/>}
     </MerchantDocumentUpload></Suspense>;
   }
 
@@ -3715,6 +3715,7 @@ function loadSavedBookingFromWebsite() {
                         <InsurancePacketUploader
                           compact
                           busy={Boolean(documentUploadBusy.extensionInsurance)}
+                          progress={uploadProgress.extensionInsurance}
                           packet={extensionInsurancePacket}
                           onUpload={(items) => uploadInsurancePacket(items, { extensionRequestId: openExtensionRequest.id })}
                         />
@@ -3902,6 +3903,7 @@ function loadSavedBookingFromWebsite() {
                 {!insuranceUploaded && (
                   <div className="insurance-upload-card">
                     <InsurancePacketUploader
+                      progress={uploadProgress.insurance}
                       packet={currentInsurancePacket}
                       title={insuranceRejected ? 'Replace Insurance Packet' : 'Upload Insurance Packet'}
                       busy={Boolean(documentUploadBusy.insurance)}
@@ -5081,8 +5083,7 @@ function InsuranceOptionsPanel({ insuranceCoverage, setInsuranceCoverage }) {
 function InsurancePacketUploader({ title='Insurance packet', busy=false, onUpload, checkout=false, packet, saved=false, progress=0 }) {
   const [files, setFiles] = useState([]);
   const [classified, setClassified] = useState([]);
-  const [savingCoverage, setSavingCoverage] = useState('');
-  const saving = Boolean(savingCoverage);
+  const [saving, setSaving] = useState(false);
   const [uploadError,setUploadError] = useState('');
   const lock = useRef(false);
   const dialog = useRef(null);
@@ -5100,22 +5101,23 @@ function InsurancePacketUploader({ title='Insurance packet', busy=false, onUploa
     event.target.value = '';
   }
   useEffect(() => {
-    if ((file || promptCoverage) && !dialog.current.open) dialog.current.showModal();
-    if (!file && !promptCoverage && dialog.current.open) dialog.current.close();
+    const show = !saving && (file || promptCoverage);
+    if (show && !dialog.current.open) dialog.current.showModal();
+    if (!show && dialog.current.open) dialog.current.close();
     if (promptCoverage) followUpButton.current?.focus();
-  }, [file, promptCoverage]);
+  }, [file, promptCoverage, saving]);
   async function choose(coverageType) {
     if (lock.current) return;
     const next = [...classified,{file,coverageType}];
     if (next.length < files.length) { setClassified(next); return; }
     lock.current = true;
     setUploadError('');
-    setSavingCoverage(coverageType);
+    setSaving(true);
     try {
       const result = await onUpload(next);
       if (result) { setPromptCoverage(result.missingCoverage || ''); setFiles([]); setClassified([]); }
       else setUploadError('Upload did not finish. Check the file and select its coverage to retry.');
-    } finally { lock.current=false; setSavingCoverage(''); }
+    } finally { lock.current=false; setSaving(false); }
   }
   const choices = [
     ['combined','Liability and collision','Both coverages appear in this file.',ShieldCheck],
@@ -5139,9 +5141,8 @@ function InsurancePacketUploader({ title='Insurance packet', busy=false, onUploa
         <div className="coverage-heading"><ShieldCheck aria-hidden="true"/><button type="button" disabled={saving} aria-label="Close coverage choices" onClick={() => setFiles([])}><X size={20}/></button></div>
         <h2>What does this file cover?</h2><p>{file.name}{files.length>1 && ' · '+(classified.length+1)+' of '+files.length}</p>
         {choices.map(([value,label,detail,Icon]) => <button type="button" key={value} className={'coverage-choice coverage-'+value}
-          data-saving={savingCoverage === value} disabled={saving} onClick={() => choose(value)}><Icon size={22} aria-hidden="true"/><span><strong>{label}</strong><small>{detail}</small></span></button>)}
+          disabled={saving} onClick={() => choose(value)}><Icon size={22} aria-hidden="true"/><span><strong>{label}</strong><small>{detail}</small></span></button>)}
         {uploadError && <p role="alert">{uploadError}</p>}
-        {saving && <p role="status">Uploading insurance… {progress}%</p>}
       </>}
     </dialog>
   </div>;
