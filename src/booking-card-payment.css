@@ -1,0 +1,24 @@
+.booking-card-payment, .booking-card-host { width:100%; min-width:0; max-width:100%; box-sizing:border-box; }
+.preview-checkout-section:has(.booking-card-payment), .preview-checkout-section-body:has(.booking-card-payment) { min-width:0; }
+.booking-card-payment { position:relative; display:grid; grid-template-columns:minmax(0,1fr); gap:12px; }
+.booking-card-host[data-ready="false"] { position:absolute; inset:0 0 auto; visibility:hidden; }
+.booking-card-payment .preview-pay-button { width:100%; white-space:normal; }
+.booking-card-payment [role="alert"] { margin:0; color:#922d28; }
+.booking-loading-announcement { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+.booking-card-placeholder { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.booking-card-placeholder :is(i,b) { display:block; background:linear-gradient(105deg,#e5ece7 25%,#f2f6f3 45%,#e5ece7 65%); background-size:220% 100%; animation:booking-card-shimmer 1.6s ease-in-out infinite; }
+.booking-placeholder-heading, .booking-placeholder-field.number, .booking-placeholder-pay { grid-column:1/-1; }
+.booking-placeholder-heading { height:17px; width:99px; border-radius:5px; margin:2px 0; }
+.booking-placeholder-field { display:grid; gap:6px; min-width:0; }
+.booking-placeholder-field i { width:45%; max-width:88px; height:14px; margin:2px 0; border-radius:4px; }
+.booking-placeholder-field b { height:42px; border-radius:8px; }
+.booking-placeholder-pay { height:54px; border-radius:8px; }
+@keyframes booking-card-shimmer { from {background-position:100% 0} to {background-position:-80% 0} }
+@media (prefers-reduced-motion:reduce) { .booking-card-placeholder :is(i,b) {animation:none;} }
+.booking-promo { margin:16px 0 4px; }
+.booking-promo summary { cursor:pointer; color:#123d2a; font-size:14px; font-weight:650; padding:8px 0; }
+.booking-promo .preview-discount-entry { margin:4px 0 12px; }
+.booking-promo .preview-discount-entry input { min-width:0; width:100%; box-sizing:border-box; }
+.booking-card-payment { margin-top:16px; }
+.booking-card-heading { margin:0; font-size:16px; color:#17271d; }
+.booking-card-payment .preview-pay-button { margin-top:0; }
