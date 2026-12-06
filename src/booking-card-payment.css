@@ -41,3 +41,22 @@
 .card-method-choice svg:last-child { margin-left:auto; }
 .card-method-choice:is(:hover,[aria-expanded="true"]) { background:#f1f6f3; border-color:#38664b; }
 .payment-method-total { display:flex; justify-content:space-between; gap:12px; margin:0 0 4px; color:#254532; }
+.final-payment-page { min-height:100dvh; background:#f5f7f4; color:#182d22; padding:0 clamp(16px,4vw,40px) 40px; }
+.final-payment-inner { width:min(100%,540px); margin:0 auto; }
+.final-payment-header { display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #d6e0d8; padding:24px 0; }
+.final-payment-header img { width:102px; height:auto; }
+.final-payment-header button { display:inline-flex; align-items:center; gap:6px; border:0; background:none; color:#214733; font:inherit; font-weight:650; cursor:pointer; }
+.final-payment-inner h1 { margin:28px 0 16px; font-size:clamp(30px,5vw,40px); letter-spacing:-.04em; }
+.final-payment-inner .secure-payment-screen { padding:clamp(18px,4vw,26px); gap:18px; }
+.final-payment-inner .payment-method-total { font-size:20px; font-weight:700; padding-bottom:18px; border-bottom:1px solid #d7e0d9; margin:0; }
+.receipt-destination { display:grid; gap:3px; margin:0; overflow-wrap:anywhere; }
+.receipt-destination span { color:#59695f; font-size:13px; }
+.receipt-destination strong { font-size:16px; }
+.final-method-skeleton { grid-template-columns:1fr; gap:8px; }
+.final-method-skeleton i { height:54px; border-radius:8px; }
+.coverage-dialog .coverage-choice { display:flex; align-items:center; gap:14px; min-height:64px; }
+.coverage-choice span { display:grid; gap:3px; }
+.coverage-choice strong { font-size:16px; }
+.coverage-choice small { color:#4c6054; }
+.coverage-dialog .coverage-combined { background:#173e2b; color:white; border-color:#173e2b; margin:18px 0 14px; }
+.coverage-combined small { color:#d4e5d8; }
