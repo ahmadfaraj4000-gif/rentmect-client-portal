@@ -2299,9 +2299,9 @@ function loadSavedBookingFromWebsite() {
       await syncRentalDocumentReviewStatus(rental, nextDocuments);
       await maybeMarkReadyForPickup(rental, nextDocuments);
       const packet = latestInsurancePacket(nextDocuments.filter(doc => doc.rental_id === rental.id), extensionRequestId);
-      notify(packet?.coverageComplete ? 'Insurance coverage uploaded.' : 'File uploaded. Add the other coverage to finish.', 'success');
+      if (packet?.coverageComplete) notify('Insurance coverage uploaded.', 'success');
       if (packet?.coverageComplete && !extensionRequestId && wizardOpen && wizardStep === 4) setWizardStep(5);
-      return true;
+      return {missingCoverage: missingInsuranceCoverage(packet)};
     } catch (error) {
       if (uploadedPaths.length) await supabase.storage.from('rental-documents').remove(uploadedPaths);
       notify(error?.message || 'The insurance packet could not be uploaded.', 'error');
@@ -5086,18 +5086,23 @@ function InsurancePacketUploader({ title='Insurance packet', busy=false, onUploa
   const lock = useRef(false);
   const dialog = useRef(null);
   const file = files[classified.length];
-  const priorTypes = packet?.status !== 'rejected' ? packet?.documents.map(doc => doc.insurance_coverage_type) || [] : [];
-  const missing = !packet?.coverageComplete && (priorTypes.includes('collision') ? 'liability' : priorTypes.includes('liability') ? 'collision' : '');
+  const missing = missingInsuranceCoverage(packet);
+  const [promptCoverage, setPromptCoverage] = useState('');
+  const nextFileInput = useRef(null);
+  const followUpButton = useRef(null);
   function pick(event) {
+    if (!event.target.files?.length) return;
+    setPromptCoverage('');
     setUploadError('');
     setFiles(Array.from(event.target.files || []));
     setClassified([]);
     event.target.value = '';
   }
   useEffect(() => {
-    if (file && !dialog.current.open) dialog.current.showModal();
-    if (!file && dialog.current.open) dialog.current.close();
-  }, [file]);
+    if ((file || promptCoverage) && !dialog.current.open) dialog.current.showModal();
+    if (!file && !promptCoverage && dialog.current.open) dialog.current.close();
+    if (promptCoverage) followUpButton.current?.focus();
+  }, [file, promptCoverage]);
   async function choose(coverageType) {
     if (lock.current) return;
     const next = [...classified,{file,coverageType}];
@@ -5106,7 +5111,8 @@ function InsurancePacketUploader({ title='Insurance packet', busy=false, onUploa
     setUploadError('');
     setSaving(true);
     try {
-      if (await onUpload(next)) { setFiles([]); setClassified([]); }
+      const result = await onUpload(next);
+      if (result) { setPromptCoverage(result.missingCoverage || ''); setFiles([]); setClassified([]); }
       else setUploadError('Upload did not finish. Check the file and select its coverage to retry.');
     } finally { lock.current=false; setSaving(false); }
   }
@@ -5119,8 +5125,15 @@ function InsurancePacketUploader({ title='Insurance packet', busy=false, onUploa
     <PreviewUploadCard title={missing ? 'Add '+missing+' coverage' : title}
       text={missing ? 'Your first file is saved. Choose the file for the remaining coverage.' : 'Choose your policy file, then tell us what it covers.'}
       complete={saved} busy={busy || saving} progress={progress} multiple onUpload={pick} />
-    <dialog ref={dialog} className="coverage-dialog" aria-label="Choose insurance coverage"
-      onCancel={event => { if (saving) event.preventDefault(); else setFiles([]); }}>
+    <dialog ref={dialog} className="coverage-dialog" aria-label={promptCoverage ? `Add ${promptCoverage} coverage` : 'Choose insurance coverage'}
+      onCancel={event => { if (saving) event.preventDefault(); else { setFiles([]); setPromptCoverage(''); } }}>
+      {promptCoverage && <>
+        <div className="coverage-heading"><CheckCircle2 aria-hidden="true"/><button type="button" aria-label="Close" onClick={() => setPromptCoverage('')}><X size={20}/></button></div>
+        <h2>Add {promptCoverage} coverage</h2>
+        <p>Your {promptCoverage === 'liability' ? 'collision' : 'liability'} file is saved. Choose the file showing {promptCoverage} coverage to finish.</p>
+        <button type="button" ref={followUpButton} className="preview-primary-button" onClick={() => nextFileInput.current.click()}><Upload size={17}/> Choose {promptCoverage} file</button>
+        <input hidden ref={nextFileInput} type="file" multiple accept="image/*,application/pdf" onChange={pick}/>
+      </>}
       {file && <>
         <div className="coverage-heading"><ShieldCheck aria-hidden="true"/><button type="button" disabled={saving} aria-label="Close coverage choices" onClick={() => setFiles([])}><X size={20}/></button></div>
         <h2>What does this file cover?</h2><p>{file.name}{files.length>1 && ' · '+(classified.length+1)+' of '+files.length}</p>
@@ -7150,6 +7163,14 @@ function latestInsurancePacket(documents = [], extensionRequestId = null) {
   const status = rejected ? 'rejected' : approved ? 'approved' : 'pending_review';
   const representative = [...packetDocuments].sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0))[0];
   return { id, documents: packetDocuments, representative, coverageComplete, status };
+}
+
+function missingInsuranceCoverage(packet) {
+  if (!packet || packet.coverageComplete || packet.status === 'rejected') return '';
+  const types = packet.documents.map(doc => doc.insurance_coverage_type);
+  if (types.includes('liability')) return 'collision';
+  if (types.includes('collision')) return 'liability';
+  return '';
 }
 
 function isUsableInsurancePacket(packet) {
