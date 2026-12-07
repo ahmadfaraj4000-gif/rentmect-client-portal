@@ -529,7 +529,7 @@ function App() {
     );
     const refreshExtensions = () => runRefresh(
       'Extensions',
-      () => supabase.from('rental_extension_requests').select('*').eq('user_id', session.user.id).order('created_at', { ascending: false }),
+      () => supabase.from('rental_extension_requests').select('*, replacement_vehicle:vehicles!replacement_vehicle_id(name)').eq('user_id', session.user.id).order('created_at', { ascending: false }),
       setExtensionRequests,
       'The extension status could not refresh.',
     );
@@ -1572,7 +1572,7 @@ function loadSavedBookingFromWebsite() {
         if (result.data) setDocuments(result.data);
         results = [['Documents', result]];
       } else if (section === 'extensions') {
-        const result = await withReadRetry(() => supabase.from('rental_extension_requests').select('*').eq('user_id', userId).order('created_at', { ascending: false }), 'Extensions');
+        const result = await withReadRetry(() => supabase.from('rental_extension_requests').select('*, replacement_vehicle:vehicles!replacement_vehicle_id(name)').eq('user_id', userId).order('created_at', { ascending: false }), 'Extensions');
         if (result.data) setExtensionRequests(result.data);
         results = [['Extensions', result]];
       } else if (section === 'reports') {
@@ -1610,7 +1610,7 @@ function loadSavedBookingFromWebsite() {
       withReadRetry(() => supabase.from('profiles').select('*').eq('id', userId).single(), 'Profile'),
       withReadRetry(() => supabase.from('rentals').select('*, vehicles(*)').eq('user_id', userId).order('created_at', { ascending: false }), 'Rentals'),
       withReadRetry(() => supabase.from('rental_documents').select('*').eq('user_id', userId).order('created_at', { ascending: false }), 'Documents'),
-      withReadRetry(() => supabase.from('rental_extension_requests').select('*').eq('user_id', userId).order('created_at', { ascending: false }), 'Extensions'),
+      withReadRetry(() => supabase.from('rental_extension_requests').select('*, replacement_vehicle:vehicles!replacement_vehicle_id(name)').eq('user_id', userId).order('created_at', { ascending: false }), 'Extensions'),
     ]);
 
     applyCustomerProfile(profileResult.data);
@@ -1641,7 +1641,7 @@ function loadSavedBookingFromWebsite() {
   async function reconcilePaymentTarget(targetType, targetId, userId) {
     if (targetType === 'extension' && targetId) {
       const extensionResult = await withReadRetry(() =>
-        supabase.from('rental_extension_requests').select('*').eq('id', targetId).eq('user_id', userId).single(),
+        supabase.from('rental_extension_requests').select('*, replacement_vehicle:vehicles!replacement_vehicle_id(name)').eq('id', targetId).eq('user_id', userId).single(),
         'Extensions',
       );
       if (extensionResult.data) {
@@ -3844,7 +3844,8 @@ function loadSavedBookingFromWebsite() {
                       completed={extensionWorkflowStage === 'active'}>
                       {approvedUnpaidExtension && <div className="extension-status-card approved_pending_payment"><strong>{extensionStatusTitle(approvedUnpaidExtension)}</strong>
                       {approvedUnpaidExtension && <p className="extension-status-detail">
-                        Previous unpaid balance: <strong>{money(currentAccount?.total_balance_due ?? currentRentalBalanceDue)}</strong>. {tripChangeLabel}: <strong>{money(approvedUnpaidExtension.extension_total_amount)}</strong>. Total due: <strong>{money(Number(currentAccount?.total_balance_due ?? currentRentalBalanceDue) + Number(approvedUnpaidExtension.extension_total_amount || 0))}</strong>. Pay the {tripChangeLabel.toLowerCase()} amount of <strong>{money(approvedUnpaidExtension.extension_total_amount)}</strong>{approvedUnpaidExtension.payment_due_at ? ` by ${new Date(approvedUnpaidExtension.payment_due_at).toLocaleString()}` : ''}. The original return remains binding until payment activates this request.
+                        {currentAccount?.total_balance_due != null && <>Previous unpaid balance: <strong>{money(currentAccount.total_balance_due)}</strong>. {tripChangeLabel}: <strong>{money(approvedUnpaidExtension.extension_total_amount)}</strong>. Total due: <strong>{money(Number(currentAccount.total_balance_due) + Number(approvedUnpaidExtension.extension_total_amount))}</strong>. </>}
+                        Pay the {tripChangeLabel.toLowerCase()} amount of <strong>{money(approvedUnpaidExtension.extension_total_amount)}</strong>{approvedUnpaidExtension.payment_due_at ? ` by ${new Date(approvedUnpaidExtension.payment_due_at).toLocaleString()}` : ''}. The original return remains binding until payment activates this request.
                       </p>}
                       {extensionWorkflowStage === 'payment' && <button className="primary-btn" type="button" onClick={startStripeCheckout} disabled={paymentSaving || extensionInsuranceRequired}>
                         <CreditCard size={18}/> {paymentSaving ? 'Loading payment methods…' : !agreementSigned ? 'Review & sign '+tripChangeLabel.toLowerCase()+' agreement' : `Pay ${money(approvedUnpaidExtension.extension_total_amount)}`}

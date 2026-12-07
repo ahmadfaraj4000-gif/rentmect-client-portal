@@ -44,3 +44,9 @@ test('unapproved or already activated requests do not change a new agreement', (
   }
   assert.equal(extensionAgreementDetails(null, null, date, money), '');
 });
+
+test('the swap agreement identifies the approved car before the fleet loads', () => {
+  const swap = { ...request, request_kind: 'switch_car_continuation',
+    replacement_vehicle: { name: 'Toyota Camry' }, replacement_vehicle_id: 'car-7' };
+  assert.match(extensionAgreementDetails(swap, undefined, date, money), /Replacement vehicle: Toyota Camry/);
+});
