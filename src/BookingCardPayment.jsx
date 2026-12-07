@@ -71,7 +71,6 @@ export function BookingCardPayment({request, onRetry, onBack, logo, email, amoun
       const next=result.session;
       setSession(next);
       const checkout=Stripe(next.publishableKey).initCheckout({clientSecret:next.clientSecret,elementsOptions:{appearance}});
-      timer=setTimeout(() => fail('Payment methods took too long to load. Please retry.'),30000);
       element=checkout.createPaymentElement({
         layout:{type:'accordion',defaultCollapsed:true,radios:'always',spacedAccordionItems:true},
         paymentMethodOrder:['card','apple_pay','google_pay','link','klarna'],
@@ -86,6 +85,7 @@ export function BookingCardPayment({request, onRetry, onBack, logo, email, amoun
       await ready;
       if (active) {clearTimeout(timer); actions.current=loaded.actions; setPhase('ready');}
     }
+    timer=setTimeout(() => fail('Payment methods took too long to load. Please retry.'),30000);
     mount().catch(err => fail(err.message || 'Payment methods could not load.'));
     return () => {active=false; clearTimeout(timer); actions.current=null; element?.destroy();};
   },[request]);
