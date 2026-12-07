@@ -20,9 +20,10 @@ test('vehicle inventory loads explicitly and communicates its state', () => {
   assert.match(source, /loading="eager"/);
 });
 
-test('vehicle selection is required before the reservation action enables', () => {
-  assert.match(source, /waitingForVehicleSelection/);
-  assert.match(source, /vehicleInventoryUnavailable/);
-  assert.match(source, /disabled=\{wizardPrimaryDisabled\}/);
-  assert.match(source, /'Select a Vehicle'/);
+test('the pre-booking picker lists available cars and opens a separate confirmation', () => {
+  assert.match(source, /availableVehicles\.map\(\(vehicle\)/);
+  assert.match(source, /bookingAvailabilityDecision\(bookingAvailability, reservationForm, vehicle\.id\)\.available/);
+  assert.match(source, /<ConfirmReservation vehicle=\{vehicleReminder\}/);
+  assert.match(source, /!choosingTrip && <div className="wizard-progress"/);
+  assert.match(source, /!choosingTrip && <div className="wizard-actions"/);
 });

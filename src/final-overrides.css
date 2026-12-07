@@ -2617,3 +2617,12 @@ body:has(.customer-menu[open]) { overflow: hidden; }
 .compact-document-upload svg { width: 18px; height: 18px; }
 .compact-document-upload progress { width: 48px; height: 6px; accent-color: white; }
 .compact-document-upload:active { background: black !important; color: white !important; }
+
+@layer portal-button-shape {
+  button:is(.vehicle-picker-card, .supabase-preview-vehicle-card, .extension-alternative) { border-radius: 14px !important; }
+}
+.wizard-modal { display: flex; flex-direction: column; }
+.wizard-modal > :is(.wizard-header,.wizard-progress,.wizard-actions) { flex-shrink: 0; }
+.wizard-modal > .wizard-body { min-height: 0; min-width: 0; overflow-y: auto; }
+.vehicle-date-grid > label { display: grid; gap: 4px; min-width: 0; }
+.vehicle-date-grid :is(input,select) { min-width: 0; width: 100%; box-sizing: border-box; }

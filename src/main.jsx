@@ -1130,7 +1130,7 @@ function App() {
   const displayedExtensionMode = openExtensionRequest?.request_kind === 'switch_car_continuation'
     ? 'switch'
     : extensionMode;
-  const vehicleStepCompleted = Boolean(currentRental?.vehicles || (!currentRental && selectedVehicle));
+  const vehicleStepCompleted = Boolean(currentRental?.vehicle_id || currentRental?.vehicles);
   const allGuidedStepsComplete = Boolean(contactStepCompleted && vehicleStepCompleted && identityVerified && licenseUploaded && insuranceUploaded && agreementSigned && paymentPaid);
 
   useEffect(() => {
@@ -2192,7 +2192,6 @@ function loadSavedBookingFromWebsite() {
     setActiveTab('overview');
     setWizardStep(1);
     setWizardOpen(true);
-    notify('Start a new reservation by choosing dates and a vehicle.');
   }
 
   function recordDocumentRows(rows) {
@@ -2825,7 +2824,7 @@ function loadSavedBookingFromWebsite() {
       void loadPortalSection('inventory', session.user.id, { force: inventoryStatus === 'error' });
     }
     setNotice(null);
-    setWizardStep(getNextGuidedStep());
+    setWizardStep(currentRental ? getNextGuidedStep() : 1);
     setWizardOpen(true);
   }
 
@@ -3118,21 +3117,19 @@ function loadSavedBookingFromWebsite() {
       }
     }
 
-    if (wizardStep === 0 && contactReady && selectedVehicle && !currentRental) {
-      const rental = await createReservationIfNeeded();
-      if (!rental) return;
-      setWizardStep(2);
+    if (wizardStep === 1 && !currentRental && !contactReady) {
+      setWizardStep(0);
       return;
     }
-
-    if (wizardStep === 0 && contactReady && selectedVehicle && currentRental) {
-      setWizardStep(2);
-      return;
-    }
-
-    if (wizardStep === 1 && selectedVehicle && !currentRental) {
+    if (selectedVehicle && !currentRental && (wizardStep === 1 || (wizardStep === 0 && contactReady))) {
       const rental = await createReservationIfNeeded();
       if (!rental) return;
+      setWizardStep(!identityVerified ? 2 : !licenseUploaded ? 3 : 4);
+      return;
+    }
+    if ((wizardStep === 0 || wizardStep === 1) && currentRental) {
+      setWizardStep(getNextGuidedStep());
+      return;
     }
 
     if (wizardStep === 1 && !selectedVehicle && !currentRental) {
@@ -4323,18 +4320,24 @@ function ReturnConfirmationModal({ rental, saving, onClose, onConfirm }) {
   </div>;
 }
 
-function VehicleReminderModal({ vehicle, onClose }) {
-  const dialogRef = useDialogFocus(onClose);
-  return <div className="vehicle-reminder-backdrop" role="presentation">
-    <section ref={dialogRef} className="vehicle-reminder-modal" role="dialog" aria-modal="true" aria-labelledby="vehicleReminderTitle" tabIndex="-1">
-      <button className="wizard-close" type="button" onClick={onClose} aria-label="Close vehicle reminder"><X size={20}/></button>
-      <p className="eyebrow">Before Checkout</p>
-      <h3 id="vehicleReminderTitle">Have these ready for {vehicle.name}</h3>
-      <div className="vehicle-reminder-list">
-        <div><FileText size={20}/><span>Driver's license number</span></div>
-        <div><ShieldCheck size={20}/><span>Insurance declaration page if you are using your own coverage</span></div>
-      </div>
-      <button className="primary-btn" type="button" onClick={onClose}>Continue</button>
+function ConfirmReservation({ vehicle, trip, onClose, onConfirm }) {
+  const [saving, setSaving] = useState(false);
+  const lock = useRef(false);
+  const dialogRef = useDialogFocus(() => { if (!lock.current) onClose(); });
+  async function confirm() {
+    if (lock.current) return;
+    lock.current = true;
+    setSaving(true);
+    try { await onConfirm(); }
+    finally { lock.current = false; setSaving(false); onClose(); }
+  }
+  return <div className="vehicle-reminder-backdrop">
+    <section ref={dialogRef} className="vehicle-reminder-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-reservation-title" tabIndex="-1">
+      <h3 id="confirm-reservation-title">Create reservation?</h3>
+      <strong>{vehicle.name}</strong>
+      <p>Pickup · {formatRentalDate(trip.pickupDate, trip.pickupTime)}<br/>Return · {formatRentalDate(trip.returnDate, trip.returnTime)}</p>
+      <button type="button" className="primary-btn" disabled={saving} onClick={confirm}>{saving ? 'Creating reservation…' : 'Yes, create reservation'}</button>
+      <button type="button" className="secondary-btn" disabled={saving} onClick={onClose}>Choose another vehicle</button>
     </section>
   </div>;
 }
@@ -4432,11 +4435,13 @@ function WizardModal({
   const showCorrectionName = ['full_name', 'identity_details'].includes(identityCorrectionTarget);
   const showCorrectionBirthday = ['date_of_birth', 'identity_details'].includes(identityCorrectionTarget);
   const bookingWindowState = getCustomerBookingWindow(reservationForm, bookingPolicy);
-  const waitingForVehicleSelection = wizardStep === 1 && !currentRental && !selectedVehicle;
-  const vehicleInventoryUnavailable = wizardStep === 1 && !currentRental && inventoryStatus !== 'ready';
+  const choosingTrip = wizardStep === 1 && !currentRental;
+  const availableVehicles = bookingWindowState.valid ? checkoutVehicleChoices.filter(vehicle =>
+    isBookingFlowTestVehicle(vehicle) || bookingAvailabilityDecision(bookingAvailability, reservationForm, vehicle.id).available ||
+    (hasWebsiteHold && selectedVehicle?.id === vehicle.id)
+  ) : [];
   const selectedAvailability = bookingAvailabilityDecision(bookingAvailability, reservationForm, selectedVehicle?.id);
-  const vehicleAvailabilityUnconfirmed = wizardStep === 1 && !currentRental && !hasWebsiteHold && !bookingFlowTestMode && !selectedAvailability.available;
-  const wizardPrimaryDisabled = (wizardStep === 0 && verifyingCode) || reservationSaving || waitingForVehicleSelection || vehicleInventoryUnavailable || vehicleAvailabilityUnconfirmed;
+  const wizardPrimaryDisabled = (wizardStep === 0 && verifyingCode) || reservationSaving;
 
   useEffect(() => {
     wizardBodyRef.current?.scrollTo({ top: 0, behavior: 'auto' });
@@ -4448,16 +4453,16 @@ function WizardModal({
       <div ref={dialogRef} className="wizard-modal" role="dialog" aria-modal="true" aria-labelledby="guided-rental-step-title" tabIndex="-1">
         <div className="wizard-header">
           <div>
-            <p className="eyebrow">Step {wizardStep + 1} of {wizardSteps.length}</p>
+            {!choosingTrip && <p className="eyebrow">Step {wizardStep + 1} of {wizardSteps.length}</p>}
             <h2 id="guided-rental-step-title"><Icon size={24} /> {step.title}</h2>
-            <span>{step.status}</span>
+            {!choosingTrip && <span>{step.status}</span>}
           </div>
           <button className="wizard-close" type="button" aria-label="Close reservation" onClick={() => setWizardOpen(false)}>
             <X size={20} />
           </button>
         </div>
 
-        <div className="wizard-progress">
+        {!choosingTrip && <div className="wizard-progress">
           {wizardSteps.map((item, index) => (
             <div
               key={item.title}
@@ -4470,7 +4475,7 @@ function WizardModal({
               {item.completed ? <CheckCircle2 size={15} /> : index + 1}
             </div>
           ))}
-        </div>
+        </div>}
 
         {wizardReminder && (
           <div className="wizard-reminder" role="alert">
@@ -4553,12 +4558,8 @@ function WizardModal({
 
           {wizardStep === 1 && (
             <div className="portal-form">
-              <p className="muted">{bookingFlowTestMode
-                ? 'Your Booking Preview test vehicle and selected schedule have been carried into checkout automatically.'
-                : 'Choose your rental dates first, then select an available vehicle.'}</p>
-
               <div className="vehicle-date-grid">
-                <input
+                <label>Pickup date<input
                   type="date"
                   min={getTodayDateInputValue()}
                   value={reservationForm.pickupDate}
@@ -4567,9 +4568,9 @@ function WizardModal({
                     const pickupDate = e.target.value || getTodayDateInputValue();
                     setReservationForm((current) => ensureCustomerMinimumReturn({ ...current, pickupDate }, bookingPolicy));
                   }}
-                />
+                /></label>
 
-                <input
+                <label>Return date<input
                   type="date"
                   min={getNextDateInputValue(reservationForm.pickupDate || getTodayDateInputValue())}
                   value={reservationForm.returnDate}
@@ -4577,9 +4578,9 @@ function WizardModal({
                     setWizardReminder(null);
                     setReservationForm({ ...reservationForm, returnDate: e.target.value });
                   }}
-                />
+                /></label>
 
-                <select
+                <label>Pickup time<select
                   value={reservationForm.pickupTime}
                   onChange={(e) => {
                     setWizardReminder(null);
@@ -4587,9 +4588,9 @@ function WizardModal({
                   }}
                 >
                   {timeOptions().map((t) => <option key={t}>{t}</option>)}
-                </select>
+                </select></label>
 
-                <select
+                <label>Return time<select
                   value={reservationForm.returnTime}
                   onChange={(e) => {
                     setWizardReminder(null);
@@ -4597,7 +4598,7 @@ function WizardModal({
                   }}
                 >
                   {timeOptions().map((t) => <option key={t}>{t}</option>)}
-                </select>
+                </select></label>
               </div>
 
               <div className={`booking-policy-customer-note ${bookingWindowState.valid ? 'valid' : 'invalid'}`} role="status">
@@ -4622,27 +4623,16 @@ function WizardModal({
                 </div>
               )}
 
-              {inventoryStatus === 'ready' && checkoutVehicleChoices.length === 0 && (
+              {inventoryStatus === 'ready' && bookingWindowState.valid && availableVehicles.length === 0 && (
                 <div className="vehicle-picker-status" role="status">
-                  <strong>No vehicles are currently listed.</strong>
-                  <span>Please contact Rent Me CT for assistance.</span>
+                  {selectedAvailability.status === 'loading' ? 'Checking availability…' :
+                    bookingAvailability.status === 'error' ? <><span>Availability could not load.</span><button type="button" className="secondary-btn" onClick={retryAvailability}>Retry availability</button></> :
+                    'No vehicles available for these dates. Choose different dates or times.'}
                 </div>
               )}
-
-              {inventoryStatus === 'ready' && bookingWindowState.valid && !bookingFlowTestMode && !currentRental && !hasWebsiteHold && !selectedAvailability.available && (
-                <div className="vehicle-picker-status" role="status">
-                  <span>{selectedAvailability.reason}</span>
-                  {selectedAvailability.status !== 'loading' && <button className="secondary-btn" type="button" onClick={retryAvailability}>Check availability again</button>}
-                </div>
-              )}
-
-              {inventoryStatus === 'ready' && checkoutVehicleChoices.length > 0 && <div className="vehicle-picker-grid">
-                {checkoutVehicleChoices.map((vehicle) => {
+              {inventoryStatus === 'ready' && availableVehicles.length > 0 && <div className="vehicle-picker-grid">
+                {availableVehicles.map((vehicle) => {
                   const selected = reservationForm.vehicleId === vehicle.id;
-                  const decision = bookingAvailabilityDecision(bookingAvailability, reservationForm, vehicle.id);
-                  const bookable = bookingWindowState.valid && (isBookingFlowTestVehicle(vehicle) || decision.available);
-                  const statusLabel = !bookingWindowState.valid ? bookingWindowState.error : isBookingFlowTestVehicle(vehicle) ? 'Available for testing' : decision.reason;
-
                   return (
                     <button
                       type="button"
@@ -4650,40 +4640,14 @@ function WizardModal({
                       className={[
                         'vehicle-picker-card',
                         selected ? 'selected' : '',
-                        !bookable ? 'disabled' : '',
                       ].filter(Boolean).join(' ')}
                       onClick={() => {
-                        if (!bookable) return;
                         setWizardReminder(null);
                         setReservationForm({ ...reservationForm, vehicleId: vehicle.id });
                         setVehicleReminder(vehicle);
                       }}
-                      disabled={!bookable}
                       aria-pressed={selected}
                     >
-                      {selected && (
-                        <span
-                          className="vehicle-clear-button"
-                          role="button"
-                          tabIndex={0}
-                          aria-label={`Clear ${vehicle.name}`}
-                          onClick={(event) => {
-                            event.preventDefault();
-                            event.stopPropagation();
-                            setWizardReminder(null);
-                            setReservationForm({ ...reservationForm, vehicleId: '' });
-                          }}
-                          onKeyDown={(event) => {
-                            if (event.key !== 'Enter' && event.key !== ' ') return;
-                            event.preventDefault();
-                            event.stopPropagation();
-                            setWizardReminder(null);
-                            setReservationForm({ ...reservationForm, vehicleId: '' });
-                          }}
-                        >
-                          <X size={16} />
-                        </span>
-                      )}
                       <span className="vehicle-picker-image">
                         {isBookingFlowTestVehicle(vehicle)
                           ? <span className="test-vehicle-placeholder"><Car size={28} /><small>No photo — test only</small></span>
@@ -4703,9 +4667,9 @@ function WizardModal({
                       <span className="vehicle-picker-info">
                         <strong>{vehicle.name}</strong>
                         <span>{money(vehicle.daily_rate)}/day</span>
-                        <small>{statusLabel}</small>
+
                       </span>
-                      <span className="vehicle-picker-action">{selected ? 'Selected' : bookable ? 'Select Vehicle' : 'Unavailable'}</span>
+                      <span className="vehicle-picker-action">Select vehicle</span>
                     </button>
                   );
                 })}
@@ -4814,7 +4778,7 @@ function WizardModal({
           )}
         </div>
 
-        <div className="wizard-actions">
+        {!choosingTrip && <div className="wizard-actions">
           <button
             className="secondary-btn"
             type="button"
@@ -4830,24 +4794,16 @@ function WizardModal({
               onClick={wizardStep === 5 && !agreementSigned ? openAgreement : nextWizardStep}
               disabled={wizardPrimaryDisabled}
             >
-              {wizardStep === 1 && !currentRental
-                ? reservationSaving
-                  ? 'Creating Reservation…'
-                  : inventoryStatus === 'loading' || inventoryStatus === 'idle'
-                    ? 'Loading Vehicles…'
-                    : !selectedVehicle
-                      ? 'Select a Vehicle'
-                      : 'Create Reservation'
-                : wizardStep === wizardSteps.length - 1
+              {wizardStep === wizardSteps.length - 1
                 ? 'Finish'
                 : wizardStep === 5
                   ? agreementSigned ? 'Continue to secure payment' : 'Jump to signature'
                   : 'Next'}
             </button>
           )}
-        </div>
+        </div>}
 
-        {vehicleReminder && <VehicleReminderModal vehicle={vehicleReminder} onClose={() => setVehicleReminder(null)}/>}
+        {vehicleReminder && <ConfirmReservation vehicle={vehicleReminder} trip={reservationForm} onConfirm={nextWizardStep} onClose={() => setVehicleReminder(null)}/>}
       </div>
     </div>
   );
