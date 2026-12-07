@@ -945,6 +945,7 @@ function App() {
   const pendingSameVehicleExtension = pendingExtension?.request_kind !== 'switch_car_continuation' ? pendingExtension : null;
   const approvedUnpaidExtension = currentRentalExtensions.find((request) => request.status === 'approved_pending_payment');
   const openExtensionRequest = pendingExtension || approvedUnpaidExtension;
+  const tripChangeLabel = openExtensionRequest?.request_kind === 'switch_car_continuation' ? 'Vehicle swap' : 'Extension';
   const extensionInsurancePacket = openExtensionRequest ? latestInsurancePacket(currentRentalDocuments, openExtensionRequest.id) : null;
   const extensionInsuranceDocument = extensionInsurancePacket?.representative
     ? { ...extensionInsurancePacket.representative, status: extensionInsurancePacket.status, coverageComplete: extensionInsurancePacket.coverageComplete }
@@ -2776,7 +2777,7 @@ function loadSavedBookingFromWebsite() {
     setExtensionRequests((prev) => prev.map((request) => (request.id === data.id ? data : request)));
     setExtensionPreview(null);
     setSelectedExtensionVehicleId('');
-    notify('Extension request cancelled.', 'success');
+    notify(tripChangeLabel + ' request cancelled.', 'success');
   }
 
   async function askForExtensionAlternative(vehicle) {
@@ -3693,7 +3694,7 @@ function loadSavedBookingFromWebsite() {
                       </p>}
                       {pendingExtension && <p className="extension-status-detail"><strong>Your original return is still binding</strong> until this request is approved and paid.</p>}
                       {approvedUnpaidExtension && <p className="extension-status-detail">
-                        Previous unpaid balance: <strong>{money(currentAccount?.total_balance_due ?? currentRentalBalanceDue)}</strong>. Extension: <strong>{money(approvedUnpaidExtension.extension_total_amount)}</strong>. Total due: <strong>{money(Number(currentAccount?.total_balance_due ?? currentRentalBalanceDue) + Number(approvedUnpaidExtension.extension_total_amount || 0))}</strong>. Pay the extension amount of <strong>{money(approvedUnpaidExtension.extension_total_amount)}</strong>{approvedUnpaidExtension.payment_due_at ? ` by ${new Date(approvedUnpaidExtension.payment_due_at).toLocaleString()}` : ''}. The original return remains binding until payment activates this request.
+                        Previous unpaid balance: <strong>{money(currentAccount?.total_balance_due ?? currentRentalBalanceDue)}</strong>. {tripChangeLabel}: <strong>{money(approvedUnpaidExtension.extension_total_amount)}</strong>. Total due: <strong>{money(Number(currentAccount?.total_balance_due ?? currentRentalBalanceDue) + Number(approvedUnpaidExtension.extension_total_amount || 0))}</strong>. Pay the {tripChangeLabel.toLowerCase()} amount of <strong>{money(approvedUnpaidExtension.extension_total_amount)}</strong>{approvedUnpaidExtension.payment_due_at ? ` by ${new Date(approvedUnpaidExtension.payment_due_at).toLocaleString()}` : ''}. The original return remains binding until payment activates this request.
                       </p>}
                       {extensionWorkflowStage === 'insurance' && <div className={`extension-insurance-step ${extensionInsuranceDocument?.status || 'missing'}`}>
                         <div>
@@ -3711,9 +3712,9 @@ function loadSavedBookingFromWebsite() {
                         />
                       </div>}
                       {extensionWorkflowStage === 'insurance_review' && <p className="extension-waiting-note"><Clock size={17}/> Insurance uploaded. Rent Me CT must approve it before deciding the request.</p>}
-                      {extensionWorkflowStage === 'admin_review' && <p className="extension-waiting-note"><Clock size={17}/> Insurance approved. The extension decision is now with Rent Me CT.</p>}
+                      {extensionWorkflowStage === 'admin_review' && <p className="extension-waiting-note"><Clock size={17}/> Insurance approved. Rent Me CT is reviewing your {tripChangeLabel.toLowerCase()} request.</p>}
                       {extensionWorkflowStage === 'payment' && <button className="primary-btn" type="button" onClick={startStripeCheckout} disabled={paymentSaving || extensionInsuranceRequired}>
-                        <CreditCard size={18}/> {paymentSaving ? 'Loading payment methods…' : !agreementSigned ? 'Review & sign extension agreement' : `Pay ${money(approvedUnpaidExtension.extension_total_amount)}`}
+                        <CreditCard size={18}/> {paymentSaving ? 'Loading payment methods…' : !agreementSigned ? 'Review & sign '+tripChangeLabel.toLowerCase()+' agreement' : `Pay ${money(approvedUnpaidExtension.extension_total_amount)}`}
                       </button>}
                       {pendingExtension && <button className="text-action" type="button" onClick={cancelExtensionRequest} disabled={extensionSaving}>Cancel this request</button>}
                       {['rejected', 'cancelled', 'expired'].includes(latestExtensionStatus.status) && <p className="extension-recovery-note">Choose “Keep this car longer” or “Switch to another car” above to check a different return or vehicle. You can also message Rent Me CT for help.</p>}
