@@ -11,7 +11,7 @@ export function extensionAgreementDetails(extension, vehicle, formatDate, money)
   const linked = extension.request_kind === 'switch_car_continuation';
   return `
 APPROVED ${linked ? 'LINKED RENTAL' : 'EXTENSION'} — ACTIVATES AFTER PAYMENT
-${linked ? `Replacement vehicle: ${vehicle?.name || 'As approved'}\n` : ''}Added period: ${formatDate(extension.original_return_date, extension.original_return_time)} through ${formatDate(extension.requested_return_date, extension.requested_return_time)}
+${linked ? `Replacement vehicle: ${extension.replacement_vehicle?.name || vehicle?.name || extension.replacement_vehicle_id || 'As approved'}\n` : ''}Added period: ${formatDate(extension.original_return_date, extension.original_return_time)} through ${formatDate(extension.requested_return_date, extension.requested_return_time)}
 Agreed daily rate: ${extension.agreed_daily_rate == null ? 'See approved rental amount below' : money(extension.agreed_daily_rate)}
 Billable days: ${extension.extension_days}
 Added rental: ${money(extension.extension_rental_amount)}
