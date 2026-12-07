@@ -1124,6 +1124,15 @@ function App() {
     insuranceDocument: extensionInsuranceDocument,
     preview: extensionPreview,
   });
+  const [tripPanelChoice, setTripPanelChoice] = useState(null);
+  const tripPanelKey = [currentRental?.id, effectiveTripChangeChoice, openExtensionRequest?.id, extensionWorkflowStage].join('/');
+  const defaultTripPanel = approvedUnpaidExtension || extensionWorkflowStage === 'active' ? 'payment' :
+    pendingExtension ? 'review' : 'request';
+  const openTripPanel = tripPanelChoice?.key === tripPanelKey ? tripPanelChoice.panel : defaultTripPanel;
+  function tripPanelProps(panel) {
+    return { sectionKey: 'trip-' + panel, open: openTripPanel === panel,
+      onOpen: () => setTripPanelChoice({ key: tripPanelKey, panel: openTripPanel === panel ? null : panel }) };
+  }
   const selectedExtensionVehicle = extensionPreview?.recommended_vehicles?.find((vehicle) =>
     vehicle.id === selectedExtensionVehicleId
   ) || null;
@@ -2807,10 +2816,10 @@ function loadSavedBookingFromWebsite() {
     window.open(url, '_blank', 'noopener,noreferrer');
   }
 
-  function resumeReservation() {
+  function resumeReservation(rentalId = currentRental.id) {
     const url = new URL(window.location.pathname, window.location.origin);
     url.searchParams.set('preview','1');
-    url.searchParams.set('resumeRental',currentRental.id);
+    url.searchParams.set('resumeRental',rentalId);
     window.location.assign(url.toString());
   }
 
@@ -3124,7 +3133,7 @@ function loadSavedBookingFromWebsite() {
     if (selectedVehicle && !currentRental && (wizardStep === 1 || (wizardStep === 0 && contactReady))) {
       const rental = await createReservationIfNeeded();
       if (!rental) return;
-      setWizardStep(!identityVerified ? 2 : !licenseUploaded ? 3 : 4);
+      resumeReservation(rental.id);
       return;
     }
     if ((wizardStep === 0 || wizardStep === 1) && currentRental) {
@@ -3677,46 +3686,12 @@ function loadSavedBookingFromWebsite() {
 
                         <strong id="extensionWorkflowTitle" tabIndex={-1}>{displayedExtensionMode === 'switch' ? 'Switch vehicle' : 'Keep this car longer'}</strong>
                       </div>
-                      <ExtensionProgress stage={extensionWorkflowStage}/>
+
                     </div>
 
-                    {latestExtensionStatus && <div className={`extension-status-card ${latestExtensionStatus.status}`}>
-                      <div className="extension-status-heading" aria-live="polite">
-                        <span>{openExtensionRequest ? 'Current status' : 'Most recent request'}</span>
-                        <strong>{extensionStatusTitle(latestExtensionStatus)}</strong>
-                      </div>
-                      <p>{extensionStatusText(latestExtensionStatus)}</p>
-                      {pendingExtension && <p className="extension-status-detail">
-                        Requested return: <strong>{formatRentalDate(pendingExtension.requested_return_date, pendingExtension.requested_return_time)}</strong>
-                      </p>}
-                      {pendingExtension && <p className="extension-status-detail"><strong>Your original return is still binding</strong> until this request is approved and paid.</p>}
-                      {approvedUnpaidExtension && <p className="extension-status-detail">
-                        Previous unpaid balance: <strong>{money(currentAccount?.total_balance_due ?? currentRentalBalanceDue)}</strong>. {tripChangeLabel}: <strong>{money(approvedUnpaidExtension.extension_total_amount)}</strong>. Total due: <strong>{money(Number(currentAccount?.total_balance_due ?? currentRentalBalanceDue) + Number(approvedUnpaidExtension.extension_total_amount || 0))}</strong>. Pay the {tripChangeLabel.toLowerCase()} amount of <strong>{money(approvedUnpaidExtension.extension_total_amount)}</strong>{approvedUnpaidExtension.payment_due_at ? ` by ${new Date(approvedUnpaidExtension.payment_due_at).toLocaleString()}` : ''}. The original return remains binding until payment activates this request.
-                      </p>}
-                      {extensionWorkflowStage === 'insurance' && <div className={`extension-insurance-step ${extensionInsuranceDocument?.status || 'missing'}`}>
-                        <div>
-                          <strong>Insurance for your new dates</strong>
-                          <span>{extensionInsuranceDocument?.status === 'rejected'
-                            ? 'The previous packet was rejected. Upload new files showing active coverage through the requested return.'
-                            : 'Choose a policy file that covers your requested dates.'}</span>
-                        </div>
-                        <InsurancePacketUploader
-                          compact
-                          busy={Boolean(documentUploadBusy.extensionInsurance)}
-                          progress={uploadProgress.extensionInsurance}
-                          packet={extensionInsurancePacket}
-                          onUpload={(items) => uploadInsurancePacket(items, { extensionRequestId: openExtensionRequest.id })}
-                        />
-                      </div>}
-                      {extensionWorkflowStage === 'insurance_review' && <p className="extension-waiting-note"><Clock size={17}/> Insurance uploaded. Rent Me CT must approve it before deciding the request.</p>}
-                      {extensionWorkflowStage === 'admin_review' && <p className="extension-waiting-note"><Clock size={17}/> Insurance approved. Rent Me CT is reviewing your {tripChangeLabel.toLowerCase()} request.</p>}
-                      {extensionWorkflowStage === 'payment' && <button className="primary-btn" type="button" onClick={startStripeCheckout} disabled={paymentSaving || extensionInsuranceRequired}>
-                        <CreditCard size={18}/> {paymentSaving ? 'Loading payment methods…' : !agreementSigned ? 'Review & sign '+tripChangeLabel.toLowerCase()+' agreement' : `Pay ${money(approvedUnpaidExtension.extension_total_amount)}`}
-                      </button>}
-                      {pendingExtension && <button className="text-action" type="button" onClick={cancelExtensionRequest} disabled={extensionSaving}>Cancel this request</button>}
-                      {['rejected', 'cancelled', 'expired'].includes(latestExtensionStatus.status) && <p className="extension-recovery-note">Choose “Keep this car longer” or “Switch to another car” above to check a different return or vehicle. You can also message Rent Me CT for help.</p>}
-                    </div>}
-
+                    <PreviewCheckoutSection {...tripPanelProps('request')} number={1} title="Trip request"
+                      summary={openExtensionRequest ? formatRentalDate(openExtensionRequest.requested_return_date, openExtensionRequest.requested_return_time) : 'Choose your dates and review the price'}
+                      completed={Boolean(openExtensionRequest || extensionWorkflowStage === 'active')}>
                     {!openExtensionRequest && ['extend', 'exchange'].includes(effectiveTripChangeChoice) && extensionWindow.open && <form className="portal-form extension-request-form" onSubmit={requestExtension}>
                       <div className="original-return-binding">
                         <AlertTriangle size={19}/>
@@ -3826,6 +3801,57 @@ function loadSavedBookingFromWebsite() {
                     {!extensionWindow.open && !openExtensionRequest && ['extend', 'exchange'].includes(effectiveTripChangeChoice) && <div className="extension-window-closed" role="status">
                       <Clock size={20}/><div><strong>Request window not open yet</strong><span>{extensionWindow.message}</span></div>
                     </div>}
+                      {openExtensionRequest && <p>Requested return · {formatRentalDate(openExtensionRequest.requested_return_date, openExtensionRequest.requested_return_time)}</p>}
+                    </PreviewCheckoutSection>
+                    <PreviewCheckoutSection {...tripPanelProps('review')} number={2} title="Insurance and approval"
+                      summary={latestExtensionStatus ? extensionStatusTitle(latestExtensionStatus) : 'Available after you submit the request'}
+                      completed={Boolean(approvedUnpaidExtension || extensionWorkflowStage === 'active')}>
+                    {latestExtensionStatus && <div className={`extension-status-card ${latestExtensionStatus.status}`}>
+                      <div className="extension-status-heading" aria-live="polite">
+                        <span>{openExtensionRequest ? 'Current status' : 'Most recent request'}</span>
+                        <strong>{extensionStatusTitle(latestExtensionStatus)}</strong>
+                      </div>
+                      <p>{extensionStatusText(latestExtensionStatus)}</p>
+                      {pendingExtension && <p className="extension-status-detail">
+                        Requested return: <strong>{formatRentalDate(pendingExtension.requested_return_date, pendingExtension.requested_return_time)}</strong>
+                      </p>}
+                      {pendingExtension && <p className="extension-status-detail"><strong>Your original return is still binding</strong> until this request is approved and paid.</p>}
+                      {extensionWorkflowStage === 'insurance' && <div className={`extension-insurance-step ${extensionInsuranceDocument?.status || 'missing'}`}>
+                        <div>
+                          <strong>Insurance for your new dates</strong>
+                          <span>{extensionInsuranceDocument?.status === 'rejected'
+                            ? 'The previous packet was rejected. Upload new files showing active coverage through the requested return.'
+                            : 'Choose a policy file that covers your requested dates.'}</span>
+                        </div>
+                        <InsurancePacketUploader
+                          compact
+                          busy={Boolean(documentUploadBusy.extensionInsurance)}
+                          progress={uploadProgress.extensionInsurance}
+                          packet={extensionInsurancePacket}
+                          onUpload={(items) => uploadInsurancePacket(items, { extensionRequestId: openExtensionRequest.id })}
+                        />
+                      </div>}
+                      {extensionWorkflowStage === 'insurance_review' && <p className="extension-waiting-note"><Clock size={17}/> Insurance uploaded. Rent Me CT must approve it before deciding the request.</p>}
+                      {extensionWorkflowStage === 'admin_review' && <p className="extension-waiting-note"><Clock size={17}/> Insurance approved. Rent Me CT is reviewing your {tripChangeLabel.toLowerCase()} request.</p>}
+                      {pendingExtension && <button className="text-action" type="button" onClick={cancelExtensionRequest} disabled={extensionSaving}>Cancel this request</button>}
+                      {['rejected', 'cancelled', 'expired'].includes(latestExtensionStatus.status) && <p className="extension-recovery-note">Choose “Keep this car longer” or “Switch to another car” above to check a different return or vehicle. You can also message Rent Me CT for help.</p>}
+                    </div>}
+
+                      {!latestExtensionStatus && <p>Submit your trip request to add coverage for the new dates.</p>}
+                    </PreviewCheckoutSection>
+                    <PreviewCheckoutSection {...tripPanelProps('payment')} number={3} title="Payment"
+                      summary={approvedUnpaidExtension ? 'Trip change due · '+money(approvedUnpaidExtension.extension_total_amount) : extensionWorkflowStage === 'active' ? 'Payment recorded' : 'Available after approval'}
+                      completed={extensionWorkflowStage === 'active'}>
+                      {approvedUnpaidExtension && <div className="extension-status-card approved_pending_payment"><strong>{extensionStatusTitle(approvedUnpaidExtension)}</strong>
+                      {approvedUnpaidExtension && <p className="extension-status-detail">
+                        Previous unpaid balance: <strong>{money(currentAccount?.total_balance_due ?? currentRentalBalanceDue)}</strong>. {tripChangeLabel}: <strong>{money(approvedUnpaidExtension.extension_total_amount)}</strong>. Total due: <strong>{money(Number(currentAccount?.total_balance_due ?? currentRentalBalanceDue) + Number(approvedUnpaidExtension.extension_total_amount || 0))}</strong>. Pay the {tripChangeLabel.toLowerCase()} amount of <strong>{money(approvedUnpaidExtension.extension_total_amount)}</strong>{approvedUnpaidExtension.payment_due_at ? ` by ${new Date(approvedUnpaidExtension.payment_due_at).toLocaleString()}` : ''}. The original return remains binding until payment activates this request.
+                      </p>}
+                      {extensionWorkflowStage === 'payment' && <button className="primary-btn" type="button" onClick={startStripeCheckout} disabled={paymentSaving || extensionInsuranceRequired}>
+                        <CreditCard size={18}/> {paymentSaving ? 'Loading payment methods…' : !agreementSigned ? 'Review & sign '+tripChangeLabel.toLowerCase()+' agreement' : `Pay ${money(approvedUnpaidExtension.extension_total_amount)}`}
+                      </button>}
+                      </div>}
+                      {!approvedUnpaidExtension && <p>{extensionWorkflowStage === 'active' ? extensionStatusText(latestExtensionStatus) : 'Once approved, you can pay for the change here.'}</p>}
+                    </PreviewCheckoutSection>
                   </section>}
                 </>}
 
@@ -3998,7 +4024,7 @@ function loadSavedBookingFromWebsite() {
                 <button className="secondary-btn" type="button" onClick={() => { setActiveTab('overview'); setTripManagerOpen(true); }}>Open Approved Extension</button>
               </div>
             )}
-            {!approvedUnpaidExtension && <button className="primary-btn big-action" onClick={currentRental && !currentRental.merchant_id ? resumeReservation : startStripeCheckout} disabled={paymentSaving || checkoutExpired || paymentPaid}>
+            {!approvedUnpaidExtension && <button className="primary-btn big-action" onClick={currentRental && !currentRental.merchant_id ? () => resumeReservation() : startStripeCheckout} disabled={paymentSaving || checkoutExpired || paymentPaid}>
               <CreditCard size={18} /> {paymentPaid ? 'Payment Complete' : paymentSaving ? 'Loading payment methods…' : bookingAmountDue > 0 ? `Continue to payment · ${money(bookingAmountDue)}` : 'Complete booking'}
             </button>}
           </section>
@@ -4287,16 +4313,6 @@ function AccountPaymentPage({type,id,rentalId,email,onBack}) {
     title={type==='extension'?'Trip change payment':'Balance payment'}/>}</main>;
 }
 
-function ExtensionProgress({ stage }) {
-  const steps = ['Choose dates','Review request','Pay'];
-  const index = ['quote','insurance','insurance_review','admin_review'].includes(stage) ? 1 :
-    ['payment','active'].includes(stage) ? 2 : 0;
-  return <ol className="trip-change-progress" aria-label="Trip change progress">{steps.map((step,i) =>
-    <li key={step} aria-current={i===index?'step':undefined} className={i<=index?'reached':''}>
-      <span>{i<index ? <CheckCircle2 size={16}/> : i+1}</span>{step}
-    </li>)}</ol>;
-}
-
 function ReturnConfirmationModal({ rental, saving, onClose, onConfirm }) {
   const [confirmed, setConfirmed] = useState(false);
   const dialogRef = useDialogFocus(onClose);
@@ -4453,16 +4469,16 @@ function WizardModal({
       <div ref={dialogRef} className="wizard-modal" role="dialog" aria-modal="true" aria-labelledby="guided-rental-step-title" tabIndex="-1">
         <div className="wizard-header">
           <div>
-            {!choosingTrip && <p className="eyebrow">Step {wizardStep + 1} of {wizardSteps.length}</p>}
+            {currentRental && <p className="eyebrow">Step {wizardStep + 1} of {wizardSteps.length}</p>}
             <h2 id="guided-rental-step-title"><Icon size={24} /> {step.title}</h2>
-            {!choosingTrip && <span>{step.status}</span>}
+            {currentRental && <span>{step.status}</span>}
           </div>
           <button className="wizard-close" type="button" aria-label="Close reservation" onClick={() => setWizardOpen(false)}>
             <X size={20} />
           </button>
         </div>
 
-        {!choosingTrip && <div className="wizard-progress">
+        {currentRental && <div className="wizard-progress">
           {wizardSteps.map((item, index) => (
             <div
               key={item.title}
@@ -4782,8 +4798,8 @@ function WizardModal({
           <button
             className="secondary-btn"
             type="button"
-            onClick={previousWizardStep}
-            disabled={wizardStep <= 0}
+            onClick={!currentRental && wizardStep === 0 ? () => setWizardStep(1) : previousWizardStep}
+            disabled={wizardStep <= 0 && Boolean(currentRental)}
           >
             Back
           </button>

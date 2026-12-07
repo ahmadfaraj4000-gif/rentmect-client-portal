@@ -24,6 +24,6 @@ test('the pre-booking picker lists available cars and opens a separate confirmat
   assert.match(source, /availableVehicles\.map\(\(vehicle\)/);
   assert.match(source, /bookingAvailabilityDecision\(bookingAvailability, reservationForm, vehicle\.id\)\.available/);
   assert.match(source, /<ConfirmReservation vehicle=\{vehicleReminder\}/);
-  assert.match(source, /!choosingTrip && <div className="wizard-progress"/);
+  assert.match(source, /currentRental && <div className="wizard-progress"/);
   assert.match(source, /!choosingTrip && <div className="wizard-actions"/);
 });
