@@ -528,7 +528,7 @@ function App() {
     };
     const refreshRentals = () => runRefresh(
       'Rentals',
-      () => supabase.from('rentals').select('*, vehicles(*)').eq('user_id', session.user.id).order('created_at', { ascending: false }),
+      () => supabase.from('rentals').select('*, vehicles(*), rental_receipt_destinations(email)').eq('user_id', session.user.id).order('created_at', { ascending: false }),
       setRentals,
       'Your rental status could not refresh.',
     );
@@ -1024,7 +1024,11 @@ function App() {
   const documentsRejected = licenseRejected || insuranceRejected;
   const missingRequiredDocuments = !licenseUploaded || !insuranceUploaded;
   const hasCompletedRental = previousRentals.some((rental) => rental.status === 'completed');
-  const emailVerified = Boolean(session?.user?.email_confirmed_at);
+  function recordReceiptEmail(email) {
+    setRentals(previous => previous.map(rental => rental.id === currentRental.id
+      ? {...rental, rental_receipt_destinations: {email}} : rental));
+    window.scrollTo(0,0);
+  }
   const agreementSigned = Boolean(currentRental?.agreement_signed);
   useEffect(() => {
     setAgreementChecked(false);
@@ -1664,7 +1668,7 @@ function loadSavedBookingFromWebsite() {
     setPortalHealth((current) => ({ ...current, refreshing: true }));
     const [profileResult, rentalsResult, documentsResult, extensionsResult] = await Promise.all([
       withReadRetry(() => supabase.from('profiles').select('*').eq('id', userId).single(), 'Profile'),
-      withReadRetry(() => supabase.from('rentals').select('*, vehicles(*)').eq('user_id', userId).order('created_at', { ascending: false }), 'Rentals'),
+      withReadRetry(() => supabase.from('rentals').select('*, vehicles(*), rental_receipt_destinations(email)').eq('user_id', userId).order('created_at', { ascending: false }), 'Rentals'),
       withReadRetry(() => supabase.from('rental_documents').select('*').eq('user_id', userId).order('created_at', { ascending: false }), 'Documents'),
       withReadRetry(() => supabase.from('rental_extension_requests').select('*, replacement_vehicle:vehicles!replacement_vehicle_id(name)').eq('user_id', userId).order('created_at', { ascending: false }), 'Extensions'),
     ]);
@@ -1704,7 +1708,7 @@ function loadSavedBookingFromWebsite() {
         setExtensionRequests((current) => [extensionResult.data, ...current.filter((item) => item.id !== extensionResult.data.id)]);
       }
       const rentalResult = extensionResult.data?.rental_id
-        ? await withReadRetry(() => supabase.from('rentals').select('*, vehicles(*)').eq('id', extensionResult.data.rental_id).eq('user_id', userId).single(), 'Rentals')
+        ? await withReadRetry(() => supabase.from('rentals').select('*, vehicles(*), rental_receipt_destinations(email)').eq('id', extensionResult.data.rental_id).eq('user_id', userId).single(), 'Rentals')
         : { data: null, error: null };
       if (rentalResult.data) setRentals((current) => [rentalResult.data, ...current.filter((item) => item.id !== rentalResult.data.id)]);
       recordPortalResults([['Extensions', extensionResult], ['Rentals', rentalResult]]);
@@ -1718,7 +1722,7 @@ function loadSavedBookingFromWebsite() {
       if (chargeResult.data) setRentalCharges((current) => [chargeResult.data, ...current.filter((item) => item.id !== chargeResult.data.id)]);
       const rentalResult = chargeResult.data?.rental_id
         ? await withReadRetry(() =>
-            supabase.from('rentals').select('*, vehicles(*)').eq('id', chargeResult.data.rental_id).eq('user_id', userId).single(),
+            supabase.from('rentals').select('*, vehicles(*), rental_receipt_destinations(email)').eq('id', chargeResult.data.rental_id).eq('user_id', userId).single(),
             'Rentals',
           )
         : { data: null, error: null };
@@ -1728,8 +1732,8 @@ function loadSavedBookingFromWebsite() {
     }
     const rentalResult = await withReadRetry(() =>
       targetId
-        ? supabase.from('rentals').select('*, vehicles(*)').eq('id', targetId).eq('user_id', userId).single()
-        : supabase.from('rentals').select('*, vehicles(*)').eq('user_id', userId).order('created_at', { ascending: false }),
+        ? supabase.from('rentals').select('*, vehicles(*), rental_receipt_destinations(email)').eq('id', targetId).eq('user_id', userId).single()
+        : supabase.from('rentals').select('*, vehicles(*), rental_receipt_destinations(email)').eq('user_id', userId).order('created_at', { ascending: false }),
       'Rentals',
     );
     if (rentalResult.data) {
@@ -3556,7 +3560,7 @@ function loadSavedBookingFromWebsite() {
           setIdentityCorrectionTarget={setIdentityCorrectionTarget}
           enrollment={enrollment}
           userEmail={userEmail}
-          emailVerified={emailVerified}
+          recordReceiptEmail={recordReceiptEmail}
           phoneCode={phoneCode}
           setPhoneCode={setPhoneCode}
           updateProfilePhone={updateProfilePhone}
@@ -3995,7 +3999,7 @@ function loadSavedBookingFromWebsite() {
               </section>
             )}
 
-            {paymentPaid && !emailVerified && <BookingEmail rentalId={currentRental?.id} />}
+            {paymentPaid && !currentRental?.rental_receipt_destinations?.email && <BookingEmail rentalId={currentRental.id} initialEmail={userEmail} onSaved={recordReceiptEmail} />}
             {paymentPaid && <section className="panel" id="profile">
               <p className="eyebrow">Profile</p>
               <h3>Customer Information</h3>
@@ -5882,7 +5886,7 @@ function PreviewCheckout({
   setIdentityCorrectionTarget,
   enrollment,
   userEmail,
-  emailVerified,
+  recordReceiptEmail,
   phoneCode,
   setPhoneCode,
   updateProfilePhone,
@@ -5985,15 +5989,6 @@ function PreviewCheckout({
   }, [paymentPage, paymentRequest, inlinePayment, documentsComplete, contactStepCompleted, identityVerified,
     agreementSigned, checkoutExpired, paymentPaid, paymentKey, currentRental?.id]);
 
-  const receiptStepKey = 'rentmect-receipt-step:' + currentRental?.id;
-  const [completedReceiptStep, setCompletedReceiptStep] = useState(() => {
-    try { return sessionStorage.getItem(receiptStepKey) ? receiptStepKey : ''; } catch { return ''; }
-  });
-  function showConfirmation() {
-    try { sessionStorage.setItem(receiptStepKey,'done'); } catch { /* optional session preference */ }
-    setCompletedReceiptStep(receiptStepKey);
-    window.scrollTo(0,0);
-  }
   const previousDocumentsComplete = useRef(false);
   useEffect(() => {
     const finishedDocuments = documentsComplete && !previousDocumentsComplete.current;
@@ -6033,15 +6028,14 @@ function PreviewCheckout({
     );
   }
 
-  if (paymentPaid && !emailVerified && completedReceiptStep !== receiptStepKey) {
+  if (paymentPaid && !currentRental?.rental_receipt_destinations?.email) {
     return <div className="preview-checkout-shell">
       <PreviewTopbar />
       <main className="preview-confirmation">
         <CheckCircle2 size={48} />
         <h1>Payment received</h1>
-        <p>Your booking is complete. Add an email for your receipt and signed agreement, or continue to your pickup details.</p>
-        <BookingEmail rentalId={currentRental.id} onVerified={showConfirmation} />
-        <button type="button" className="preview-secondary-button" onClick={showConfirmation}>Skip for now · View booking confirmation</button>
+        <p>Enter your email for your receipt and signed agreement, then view your booking confirmation.</p>
+        <BookingEmail rentalId={currentRental.id} initialEmail={userEmail} onSaved={recordReceiptEmail} />
       </main>
     </div>;
   }
@@ -6054,7 +6048,12 @@ function PreviewCheckout({
           <CheckCircle2 size={54} />
           <p className="eyebrow">Booking received</p>
           <h1>Your booking is complete.</h1>
-          <p>Payment is recorded. Your pickup details are below.</p>
+          <p>Your documents will be emailed to {currentRental.rental_receipt_destinations.email}.</p>
+          <div className="preview-confirmation-trip">
+            <strong>Booking {currentRental.id.replace(/-/g,'').slice(0,10).toUpperCase()}</strong>
+            {currentRental.payment_amount_cents != null ? <span>Amount paid {money(currentRental.payment_amount_cents / 100)}</span>
+              : currentRental.external_payment_amount != null ? <span>Amount paid {money(currentRental.external_payment_amount)}</span> : <span>Payment recorded</span>}
+          </div>
           <div className="preview-confirmation-trip">
             <strong>{vehicle?.name || 'Your Rent Me CT vehicle'}</strong>
             <span>{formatRentalDate(reservationForm.pickupDate, reservationForm.pickupTime)}</span>

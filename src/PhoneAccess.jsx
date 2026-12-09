@@ -112,45 +112,29 @@ export function PhoneEnrollment({ user, contactPhone }) {
   </aside>;
 }
 
-export function BookingEmail({ rentalId, onVerified }) {
-  const [email, setEmail] = useState('');
-  const [code, setCode] = useState('');
-  const [sent, setSent] = useState(false);
+export function BookingEmail({ rentalId, initialEmail = '', onSaved }) {
+  const [email, setEmail] = useState(initialEmail);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
-  async function submit(token) {
+  async function submit(event) {
+    event.preventDefault();
     if (submitting.current) return;
     submitting.current = true;
     setBusy(true);
     setMessage('');
     try {
-      const address = email.trim().toLowerCase();
-      const redirect = new URL('/', window.location.origin);
-      if (rentalId) {
-        redirect.searchParams.set('preview','1');
-        redirect.searchParams.set('resumeRental',rentalId);
-      }
-      const {error} = token
-        ? await supabase.auth.verifyOtp({email:address, token, type:'email_change'})
-        : await supabase.auth.updateUser({email:address}, {emailRedirectTo:redirect.href});
+      const {data, error} = await supabase.rpc('save_paid_booking_receipt_email', {
+        p_rental_id: rentalId, p_email: email.trim(),
+      });
       if (error) throw error;
-      setSent(true);
-      if (token) onVerified?.();
-      setMessage(token ? 'Email verified.' : 'Check your inbox for your 8-digit Rent Me CT code.');
-    } catch (error) { setMessage(error.message); }
+      onSaved(data);
+    } catch (error) { setMessage(error.message || 'Could not save your email. Please retry.'); }
     finally { submitting.current = false; setBusy(false); }
   }
-  return <form className="phone-access" onSubmit={event => {event.preventDefault(); submit(sent ? code : undefined);}}>
-    <h2>Email my receipt and agreement</h2>
-    <label>Email address<input type="email" autoComplete="email" value={email} readOnly={sent || busy} onChange={event => setEmail(event.target.value)} required /></label>
-    {sent && <label>8-digit email code<input value={code} onChange={event => {
-      const value = event.target.value.replace(/\D/g,'').slice(0,8);
-      setCode(value);
-      if (value.length === 8) submit(value);
-    }} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{8}" required /></label>}
-    <button className="primary-btn" disabled={busy || (sent && code.length !== 8)}>{busy ? 'Please wait…' : sent ? 'Verify email' : 'Email me a code'}</button>
-    {sent && <button className="text-action" type="button" disabled={busy} onClick={()=>{setSent(false);setCode('');setMessage('');}}>Edit email or request a new code</button>}
-    {message && <p role="status">{message}</p>}
+  return <form className="phone-access" onSubmit={submit}>
+    <label>Receipt email<input type="email" autoComplete="email" value={email} maxLength={254} readOnly={busy} onChange={event => setEmail(event.target.value)} required /></label>
+    <button className="primary-btn" disabled={busy}>{busy ? 'Saving…' : 'Email my documents'}</button>
+    {message && <p role="alert">{message}</p>}
   </form>;
 }
