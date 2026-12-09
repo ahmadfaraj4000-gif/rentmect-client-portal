@@ -112,41 +112,45 @@ export function PhoneEnrollment({ user, contactPhone }) {
   </aside>;
 }
 
-// Checkout already uses the authenticated email for agreements and Stripe receipts.
-export function BookingEmail({ rentalId, onBack }) {
+export function BookingEmail({ rentalId, onVerified }) {
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
   const [sent, setSent] = useState(false);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
-  async function submit(event) {
-    event.preventDefault();
-    if (busy) return;
+  const submitting = useRef(false);
+  async function submit(token) {
+    if (submitting.current) return;
+    submitting.current = true;
     setBusy(true);
+    setMessage('');
     try {
-      const redirect = new URL(window.location.pathname, window.location.origin);
-      redirect.searchParams.set('preview','1');
-      redirect.searchParams.set('resumeRental',rentalId);
-      redirect.searchParams.set('agreement','1');
-      redirect.searchParams.set('rental',rentalId);
       const address = email.trim().toLowerCase();
-      const {error} = sent
-        ? await supabase.auth.verifyOtp({email:address, token:code.trim(), type:'email_change'})
-        : await supabase.auth.updateUser({email:address}, {emailRedirectTo:redirect.toString()});
+      const redirect = new URL('/', window.location.origin);
+      if (rentalId) {
+        redirect.searchParams.set('preview','1');
+        redirect.searchParams.set('resumeRental',rentalId);
+      }
+      const {error} = token
+        ? await supabase.auth.verifyOtp({email:address, token, type:'email_change'})
+        : await supabase.auth.updateUser({email:address}, {emailRedirectTo:redirect.href});
       if (error) throw error;
       setSent(true);
-      setMessage('Check your email and follow the confirmation link or enter the code provided.');
+      if (token) onVerified?.();
+      setMessage(token ? 'Email verified.' : 'Check your inbox for your 8-digit Rent Me CT code.');
     } catch (error) { setMessage(error.message); }
-    finally { setBusy(false); }
+    finally { submitting.current = false; setBusy(false); }
   }
-  return <form className="phone-access" onSubmit={submit}>
-    <h2>Where should we send your booking documents?</h2>
-    <p>We’ll send your signed rental agreement, payment receipt, and pickup directions here.</p>
-    <label>Receipt email<input type="email" autoComplete="email" value={email} readOnly={sent} onChange={e => setEmail(e.target.value)} required /></label>
-    {sent && <label>Email confirmation code<input value={code} onChange={e=>setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" required /></label>}
-    <button className="primary-btn" disabled={busy}>{sent ? 'Confirm email' : 'Send confirmation'}</button>
-    {sent && <button className="text-action" type="button" onClick={()=>{setSent(false);setCode('');setMessage('');}}>Edit email or resend confirmation</button>}
+  return <form className="phone-access" onSubmit={event => {event.preventDefault(); submit(sent ? code : undefined);}}>
+    <h2>Email my receipt and agreement</h2>
+    <label>Email address<input type="email" autoComplete="email" value={email} readOnly={sent || busy} onChange={event => setEmail(event.target.value)} required /></label>
+    {sent && <label>8-digit email code<input value={code} onChange={event => {
+      const value = event.target.value.replace(/\D/g,'').slice(0,8);
+      setCode(value);
+      if (value.length === 8) submit(value);
+    }} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{8}" required /></label>}
+    <button className="primary-btn" disabled={busy || (sent && code.length !== 8)}>{busy ? 'Please wait…' : sent ? 'Verify email' : 'Email me a code'}</button>
+    {sent && <button className="text-action" type="button" disabled={busy} onClick={()=>{setSent(false);setCode('');setMessage('');}}>Edit email or request a new code</button>}
     {message && <p role="status">{message}</p>}
-    {onBack && <button className="text-action" type="button" onClick={onBack}>Back to booking</button>}
   </form>;
 }
