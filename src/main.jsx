@@ -170,10 +170,13 @@ function App() {
       .replace(/[^A-Z0-9-]/g, '')
       .slice(0, 24)
   );
+  const [bookingCoupon, setBookingCoupon] = useState(discountInput);
+  const [bookingCouponResult, setBookingCouponResult] = useState(null);
   const [identitySaving, setIdentitySaving] = useState(false);
   const [identityNameConfirmationOpen, setIdentityNameConfirmationOpen] = useState(false);
   const [returnSaving, setReturnSaving] = useState(false);
   const [extensionSaving, setExtensionSaving] = useState(false);
+  const [tripCoupon, setTripCoupon] = useState('');
   const [extensionPreview, setExtensionPreview] = useState(null);
   const [extensionMode, setExtensionMode] = useState('extend');
   const [selectedExtensionVehicleId, setSelectedExtensionVehicleId] = useState('');
@@ -862,7 +865,20 @@ function App() {
     return () => { active = false; window.clearTimeout(timer); };
   }, [availabilityKey, availabilityAttempt, session?.user?.id, wizardOpen, inventoryStatus, vehicles]);
 
-  const estimate = useMemo(() => {
+  const couponVehicleId = selectedVehicle?.id;
+  const couponKey = JSON.stringify([bookingCoupon, couponVehicleId, reservationForm.pickupDate, reservationForm.returnDate, reservationForm.pickupTime, reservationForm.returnTime]);
+  useEffect(() => {
+    if (!bookingCoupon || !couponVehicleId || currentRental?.id) return;
+    let active = true;
+    const [code, vehicle, pickup, dropoff, pickupTime, dropoffTime] = JSON.parse(couponKey);
+    supabase.rpc('get_booking_coupon_quote', { p_vehicle_id: vehicle, p_code: code, p_pickup_date: pickup, p_return_date: dropoff, p_pickup_time: pickupTime, p_return_time: dropoffTime })
+      .then(({ data, error }) => {
+        if (active) setBookingCouponResult({ key: couponKey, quote: data?.valid ? data : null, error: error?.message || data?.error });
+      });
+    return () => { active = false; };
+  }, [bookingCoupon, couponVehicleId, currentRental?.id, couponKey]);
+  const couponResult = bookingCouponResult?.key === couponKey ? bookingCouponResult : null;
+  const standardEstimate = useMemo(() => {
     if (!selectedVehicle || !reservationForm.pickupDate || !reservationForm.returnDate) {
       return null;
     }
@@ -906,6 +922,29 @@ function App() {
       checkoutTotal: rentalTotal + serviceFeeTotal + taxAmount,
     };
   }, [selectedVehicle, reservationForm, profileForm.date_of_birth, under25Pricing, serviceFees, bookingPolicy, longQuote, longQuoteKey]);
+
+  const couponQuote = couponResult?.quote;
+  const tier = standardEstimate?.under25 ? 'under_25_' : '';
+  const estimate = couponQuote && standardEstimate ? {
+    ...standardEstimate, rentalTotal: Number(couponQuote[tier ? 'under_25_rental_total' : 'base_rental_total']),
+    taxAmount: Number(couponQuote[tier + 'tax_amount']), securityDeposit: Number(couponQuote[tier + 'security_deposit']),
+    serviceFeeTotal: Number(couponQuote[tier + 'total_due_today']) - Number(couponQuote[tier + 'security_deposit']) - Number(couponQuote[tier + 'tax_amount']) - Number(couponQuote[tier ? 'under_25_rental_total' : 'base_rental_total']),
+    tourism: Number(couponQuote.tourism_surcharge), checkoutTotal: Number(couponQuote[tier + 'total_due_today']) - Number(couponQuote[tier + 'security_deposit']),
+  } : standardEstimate;
+  function changeBookingCoupon(code) {
+    setBookingCoupon(code);
+    setDiscountInput(code);
+    const target = new URL(window.location.href);
+    if (code) target.searchParams.set('promo', code);
+    else target.searchParams.delete('promo');
+    window.history.replaceState(window.history.state, '', target);
+  }
+  const earlyCouponField = selectedVehicle && !bookingFlowTestMode && !currentRental && <div className="preview-discount-entry">
+    <label>Coupon code (optional)<input value={discountInput} maxLength={24} onChange={event => setDiscountInput(event.target.value.toUpperCase().trim())}/></label>
+    <button type="button" className="preview-secondary-button" disabled={!discountInput} onClick={() => changeBookingCoupon(discountInput)}>Apply</button>
+    {bookingCoupon && <button type="button" className="preview-secondary-button" onClick={() => changeBookingCoupon('')}>Remove</button>}
+    {bookingCoupon && <small role="status">{couponQuote ? bookingCoupon + ' applied · Total due ' + money(couponQuote[tier + 'total_due_today']) : couponResult?.error || 'Checking coupon…'}</small>}
+  </div>;
 
   const userEmail = session?.user?.email || '';
   const userName =
@@ -2058,6 +2097,10 @@ function loadSavedBookingFromWebsite() {
     if (!session?.user?.id) return null;
 
     if (currentRental) return currentRental;
+    if (!bookingFlowTestMode && (discountInput !== bookingCoupon || (bookingCoupon && !couponQuote))) {
+      notify(couponResult?.error || 'Apply or clear the coupon before continuing.');
+      return null;
+    }
 
     if (!isValidBirthDate(profileForm.date_of_birth)) {
       setWizardReminder({
@@ -2135,6 +2178,11 @@ function loadSavedBookingFromWebsite() {
     };
     const { data: lockedRental, error } = bookingFlowTestMode
       ? await supabase.rpc('create_booking_flow_test_rental', reservationParams)
+      : bookingCoupon
+        ? await supabase.rpc('book_trip_with_coupon', {
+          ...reservationParams, p_booking_id: bookingId || null, p_phone: profileForm.phone || null,
+          p_vehicle_id: selectedVehicle?.id || null, p_code: bookingCoupon,
+        })
       : bookingId
         ? await supabase.rpc('convert_website_hold_to_rental', {
           p_booking_id: bookingId,
@@ -2169,6 +2217,7 @@ function loadSavedBookingFromWebsite() {
     }
 
     setRentals([rentalData, ...rentals]);
+    if (bookingCoupon) changeBookingCoupon('');
 
 
     try {
@@ -2510,6 +2559,10 @@ function loadSavedBookingFromWebsite() {
       return;
     }
 
+    if (session.user.phone_confirmed_at && !session.user.email_confirmed_at) {
+      setAgreementError('Confirm your booking email before signing.');
+      return;
+    }
     if (!agreementChecked) {
       notify('Check the agreement box first.');
       return;
@@ -2735,12 +2788,12 @@ function loadSavedBookingFromWebsite() {
     setExtensionSaving(true);
 
     if (sameVehicleReadyForSubmission) {
-      const { data, error } = await supabase.rpc('request_customer_rental_extension', {
+      const { data, error } = await supabase.rpc(tripCoupon ? 'request_trip_with_coupon' : 'request_customer_rental_extension', {
         p_rental_id: currentRental.id,
         p_requested_return_date: extensionForm.returnDate,
         p_requested_return_time: extensionForm.returnTime,
         p_customer_note: extensionForm.note,
-        p_expected_daily_rate: extensionPreview.quote?.daily_rate,
+        ...(tripCoupon ? { p_code: tripCoupon, p_vehicle: null, p_expected_total: extensionPreview.quote.extension_total_amount } : { p_expected_daily_rate: extensionPreview.quote?.daily_rate }),
       });
       setExtensionSaving(false);
 
@@ -2761,7 +2814,8 @@ function loadSavedBookingFromWebsite() {
     const previewRpc = extensionMode === 'switch'
       ? 'preview_customer_vehicle_switch_continuation_v2'
       : 'preview_customer_rental_extension_v2';
-    const { data: preview, error: previewError } = await supabase.rpc(previewRpc, {
+    const { data: preview, error: previewError } = await supabase.rpc(tripCoupon ? 'preview_trip_coupon' : previewRpc, {
+      ...(tripCoupon ? { p_switch: extensionMode === 'switch', p_code: tripCoupon } : {}),
       p_rental_id: currentRental.id,
       p_requested_return_date: extensionForm.returnDate,
       p_requested_return_time: extensionForm.returnTime,
@@ -2820,9 +2874,9 @@ function loadSavedBookingFromWebsite() {
       return;
     }
     setExtensionSaving(true);
-    const { data, error } = await supabase.rpc('request_customer_vehicle_switch_continuation', {
+    const { data, error } = await supabase.rpc(tripCoupon ? 'request_trip_with_coupon' : 'request_customer_vehicle_switch_continuation', {
       p_rental_id: currentRental.id,
-      p_replacement_vehicle_id: vehicle.id,
+      ...(tripCoupon ? { p_code: tripCoupon, p_vehicle: vehicle.id, p_expected_total: vehicle.quote.extension_total_amount } : { p_replacement_vehicle_id: vehicle.id }),
       p_requested_return_date: extensionForm.returnDate,
       p_requested_return_time: extensionForm.returnTime,
       p_customer_note: extensionForm.note,
@@ -3385,6 +3439,7 @@ function loadSavedBookingFromWebsite() {
     if (checkoutIntent && bookingPreviewCheckoutMode && !resumeRentalId) {
       return (
         <PreviewGuestExperience
+          earlyCouponField={earlyCouponField}
           page={previewPage}
           setPage={setPreviewPage}
           phoneChoices={phoneChoices} phoneForm={phoneForm}
@@ -3454,10 +3509,14 @@ function loadSavedBookingFromWebsite() {
     <a className="primary-btn" href={window.location.pathname}>Back to my account</a>
   </main>;
 
-  if (!session.user.email && session.user.phone_confirmed_at && (checkoutIntent || wizardOpen || accountPayRoute.startsWith('#account-payment?'))) {
+  const needsBookingEmail = Boolean(session.user.phone_confirmed_at && !emailVerified);
+  if (needsBookingEmail && (agreementModalOpen || accountPayRoute.startsWith('#account-payment?'))) {
     return <main className="auth-screen"><div className="auth-card">
       {checkoutIntent && checkoutSecondsRemaining !== null && <CheckoutHoldTimer secondsRemaining={checkoutSecondsRemaining} expired={checkoutExpired} compact />}
-      <BookingEmail onBack={signOut} />
+      <BookingEmail rentalId={currentRental?.id || new URLSearchParams(accountPayRoute.split('?')[1]).get('rental')} onBack={() => {
+        setAgreementModalOpen(false);
+        if (accountPayRoute) { window.history.replaceState({}, '', window.location.pathname + window.location.search); setAccountPayRoute(''); }
+      }} />
     </div></main>;
   }
 
@@ -3488,6 +3547,7 @@ function loadSavedBookingFromWebsite() {
           </div>
         )}
         <PreviewCheckout
+          earlyCouponField={earlyCouponField}
           publicBooking={Boolean(cars2BookingHandoff || resumeRentalId)}
           resumed={Boolean(resumeRentalId)}
           activeSection={previewCheckoutSection}
@@ -3538,7 +3598,7 @@ function loadSavedBookingFromWebsite() {
           insuranceCoverage={insuranceCoverage}
           setInsuranceCoverage={setInsuranceCoverage}
           agreementSigned={agreementSigned}
-          agreementForm={<CheckoutAgreement currentRental={currentRental} agreementText={agreementTextWithDetails} agreementChecked={agreementChecked}
+          agreementForm={needsBookingEmail ? <BookingEmail rentalId={currentRental?.id} /> : <CheckoutAgreement currentRental={currentRental} agreementText={agreementTextWithDetails} agreementChecked={agreementChecked}
             setAgreementChecked={setAgreementChecked} signatureName={signatureName} setSignatureName={setSignatureName}
             signatureImageData={signatureImageData} setSignatureImageData={setSignatureImageData}
             signAgreement={signAgreement} agreementSaving={agreementSaving} agreementError={agreementError} />}
@@ -3753,6 +3813,11 @@ function loadSavedBookingFromWebsite() {
                         <AlertTriangle size={19}/>
                         <span>Your current return remains <strong>{formatRentalDate(currentRental.return_date, currentRental.return_time)}</strong> until Rent Me CT approves this request and payment activates it.</span>
                       </div>
+                      <label>Coupon code (optional)<input maxLength={24} disabled={extensionSaving} value={tripCoupon} onChange={(event) => {
+                        setTripCoupon(event.target.value.toUpperCase().trim());
+                        setExtensionPreview(null);
+                        setSelectedExtensionVehicleId('');
+                      }}/></label>
                       <div className="extension-date-time-grid">
                         <label className="extension-date-field">
                           <span>New return date</span>
@@ -3795,6 +3860,7 @@ function loadSavedBookingFromWebsite() {
                     <div className="extension-availability-card available" role="status">
                       <strong><CheckCircle2 size={17}/> Available through {formatRentalDate(extensionForm.returnDate, extensionForm.returnTime)}</strong>
                       <span>Review the full estimate before submitting. Availability and price are checked again when the request is created.</span>
+                      {extensionPreview.quote?.coupon_code && <p>{extensionPreview.quote.coupon_code} applied · You save {money(extensionPreview.quote.coupon_savings)}</p>}
                       <p className="trip-quote-total">Added dates <strong>{money(extensionPreview.quote?.extension_total_amount || 0)}</strong></p><details><summary>Price breakdown</summary><div className="extension-quote-grid">
                         <small><span>Added rental</span><b>{money(extensionPreview.quote?.extension_rental_amount || 0)}</b></small>
                         <small><span>Tax and fees</span><b>{money(extensionPreview.quote?.extension_tax_amount || 0)}</b></small>
@@ -3824,6 +3890,7 @@ function loadSavedBookingFromWebsite() {
                               <span className="extension-alternative-copy">
                                 <strong>{vehicle.name}</strong>
                                 <small>{vehicle.similarity_rank === 0 ? 'Same model' : vehicle.similarity_rank === 1 ? 'Similar type' : vehicle.similarity_rank === 2 ? 'Same brand' : 'Available option'} • {money(vehicle.daily_rate)}/day</small>
+                                {vehicle.quote?.coupon_code && <small>{vehicle.quote.coupon_code} applied · You save {money(vehicle.quote.coupon_savings)}</small>}
                                 <b>Added dates and deposit · {money(vehicle.quote?.extension_total_amount || 0)}</b>
                                 {selectedExtensionVehicleId === vehicle.id && <span className="extension-alternative-quote">
                                   <small><span>Added rental</span><b>{money(vehicle.quote?.extension_rental_amount || 0)}</b></small>
@@ -4170,6 +4237,7 @@ function loadSavedBookingFromWebsite() {
       {wizardOpen && (
         <FlowStepErrorBoundary label="reservation" onClose={() => setWizardOpen(false)}>
           <WizardModal
+          earlyCouponField={earlyCouponField}
             wizardSteps={wizardSteps}
             wizardStep={wizardStep}
           setWizardOpen={setWizardOpen}
@@ -4435,6 +4503,7 @@ function CheckoutPhoneCode({ value, onChange, onComplete, busy, sending }) {
 }
 
 function WizardModal({
+  earlyCouponField,
   wizardSteps,
   wizardStep,
   setWizardOpen,
@@ -4632,6 +4701,7 @@ function WizardModal({
 
           {wizardStep === 1 && (
             <div className="portal-form">
+              {earlyCouponField}
               <div className="vehicle-date-grid">
                 <label>Pickup date<input
                   type="date"
@@ -5554,6 +5624,7 @@ function PreviewVehicleGallery({ vehicle, compact = false, badge = '' }) {
 }
 
 function PreviewGuestExperience({
+  earlyCouponField,
   page,
   setPage,
   phoneChoices, phoneForm,
@@ -5668,6 +5739,7 @@ function PreviewGuestExperience({
         <main className="preview-public-signin">
           {checkoutSecondsRemaining !== null && <CheckoutHoldTimer secondsRemaining={checkoutSecondsRemaining} expired={checkoutExpired} compact />}
           {emailForm}
+          {earlyCouponField}
         </main>
       );
     }
@@ -5794,6 +5866,7 @@ function PreviewTopbar({ onBack, label = 'Rent Me CT' }) {
 }
 
 function PreviewCheckout({
+  earlyCouponField,
   publicBooking,
   resumed,
   activeSection,
@@ -5998,7 +6071,7 @@ function PreviewCheckout({
             <div>
               <p className="eyebrow">Verify & pay</p>
               <h1>Complete your booking.</h1>
-              <p>{completedCount} of 5 sections complete • Signed in as {userEmail}</p>
+              <p>{completedCount} of 5 sections complete{userEmail && ' • Signed in as ' + userEmail}</p>
               {adminManagedBooking ? (
                 <div className="preview-guided-path-banner">
                   <ShieldCheck size={20} />
@@ -6021,6 +6094,7 @@ function PreviewCheckout({
           </div>
 
           {enrollment}
+          {earlyCouponField}
           <PreviewCheckoutSection sectionKey="contact" number="1" title="Contact information" summary={contactStepCompleted ? `${profileForm.full_name} • Phone verified` : 'Tell us who will be driving'} completed={contactStepCompleted} open={activeSection === 'contact'} onOpen={() => setActiveSection('contact')}>
             {correctingIdentity && <div className="identity-correction-notice" role="status">
               <strong>Correct only the highlighted identity information.</strong>
@@ -6044,7 +6118,7 @@ function PreviewCheckout({
                 disabled={identityVerified && !correctingIdentity}
               />}
               {!correctingIdentity && <>
-                <label className="preview-full-field"><span>Email</span><input value={userEmail} disabled /></label>
+                {userEmail && <label className="preview-full-field"><span>Email</span><input value={userEmail} disabled /></label>}
                 <label className="preview-full-field"><span>What will you use the vehicle for?</span><textarea maxLength="500" value={profileForm.intended_vehicle_use} onChange={(event) => setProfileForm({ ...profileForm, intended_vehicle_use: event.target.value })} placeholder="Personal transportation, work, family trip…" /></label>
                 <label className="preview-full-field"><span>Mobile number</span><input disabled={verifyingCode || sendingCode} value={profileForm.phone} onChange={(event) => updateProfilePhone(event.target.value)} placeholder="(860) 555-0123" /></label>
                 <div className="preview-full-field"><EmailMarketingPreference profileForm={profileForm} setProfileForm={setProfileForm} /></div>

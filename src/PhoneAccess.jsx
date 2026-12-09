@@ -9,7 +9,7 @@ const retryTimes = new Map();
 export function PhoneChoices({ onChoose, disabled }) {
   return <div className="phone-access-actions">
     <button type="button" className="secondary-btn" disabled={disabled} onClick={() => onChoose('signin')}>Sign in with phone</button>
-    <button type="button" className="text-action" disabled={disabled} onClick={() => onChoose('signup')}>Create account with phone</button>
+    <button type="button" className="primary-btn phone-signup-button" disabled={disabled} onClick={() => onChoose('signup')}>Create account with phone</button>
   </div>;
 }
 
@@ -92,14 +92,28 @@ export function PhoneAccess({ mode, accountId, initialPhone = '', onBack, onCrea
 
 export function PhoneEnrollment({ user, contactPhone }) {
   const [open, setOpen] = useState(false);
-  if (!user?.email_confirmed_at) return null;
-  if (user.phone_confirmed_at) return <p>Phone sign-in is enabled.</p>;
-  return open ? <PhoneAccess mode="enroll" accountId={user.id} initialPhone={contactPhone} onBack={() => setOpen(false)} /> :
-    <button type="button" className="text-action" onClick={() => setOpen(true)}>Add phone sign-in to my account</button>;
+  const key = 'rentmect_phone_prompt_later_' + user?.id;
+  const [later, setLater] = useState(() => {
+    try { return sessionStorage.getItem(key) === 'yes'; } catch { return false; }
+  });
+  if (!user?.email_confirmed_at || user.phone_confirmed_at) return null;
+  if (open) return <PhoneAccess mode="enroll" accountId={user.id} initialPhone={contactPhone} onBack={() => setOpen(false)} />;
+  if (later) return <button type="button" className="text-action" onClick={() => setOpen(true)}>Add phone sign-in</button>;
+  return <aside className="phone-access">
+    <strong>Use your phone to sign in next time?</strong>
+    <span>Add a mobile number to this account. We’ll text you a code to confirm it.</span>
+    <div className="phone-access-actions">
+      <button type="button" className="secondary-btn" onClick={() => setOpen(true)}>Add phone sign-in</button>
+      <button type="button" className="text-action" onClick={() => {
+        try { sessionStorage.setItem(key, 'yes'); } catch { /* optional preference */ }
+        setLater(true);
+      }}>Maybe later</button>
+    </div>
+  </aside>;
 }
 
 // Checkout already uses the authenticated email for agreements and Stripe receipts.
-export function BookingEmail({ onBack }) {
+export function BookingEmail({ rentalId, onBack }) {
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
   const [sent, setSent] = useState(false);
@@ -110,10 +124,15 @@ export function BookingEmail({ onBack }) {
     if (busy) return;
     setBusy(true);
     try {
+      const redirect = new URL(window.location.pathname, window.location.origin);
+      redirect.searchParams.set('preview','1');
+      redirect.searchParams.set('resumeRental',rentalId);
+      redirect.searchParams.set('agreement','1');
+      redirect.searchParams.set('rental',rentalId);
       const address = email.trim().toLowerCase();
       const {error} = sent
         ? await supabase.auth.verifyOtp({email:address, token:code.trim(), type:'email_change'})
-        : await supabase.auth.updateUser({email:address}, {emailRedirectTo:window.location.href.split('#')[0]});
+        : await supabase.auth.updateUser({email:address}, {emailRedirectTo:redirect.toString()});
       if (error) throw error;
       setSent(true);
       setMessage('Check your email and follow the confirmation link or enter the code provided.');
@@ -122,11 +141,12 @@ export function BookingEmail({ onBack }) {
   }
   return <form className="phone-access" onSubmit={submit}>
     <h2>Where should we send your booking documents?</h2>
+    <p>We’ll send your signed rental agreement, payment receipt, and pickup directions here.</p>
     <label>Receipt email<input type="email" autoComplete="email" value={email} readOnly={sent} onChange={e => setEmail(e.target.value)} required /></label>
     {sent && <label>Email confirmation code<input value={code} onChange={e=>setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" required /></label>}
     <button className="primary-btn" disabled={busy}>{sent ? 'Confirm email' : 'Send confirmation'}</button>
-    {sent && <button className="text-action" type="button" onClick={()=>{setSent(false);setCode('');setMessage('');}}>Resend or change email</button>}
+    {sent && <button className="text-action" type="button" onClick={()=>{setSent(false);setCode('');setMessage('');}}>Edit email or resend confirmation</button>}
     {message && <p role="status">{message}</p>}
-    <button className="text-action" type="button" onClick={onBack}>Sign out</button>
+    {onBack && <button className="text-action" type="button" onClick={onBack}>Back to booking</button>}
   </form>;
 }
