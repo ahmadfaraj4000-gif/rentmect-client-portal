@@ -37,9 +37,15 @@ function PaymentSkeleton() {
   </div>;
 }
 
-export function BookingCardPayment({request, onRetry, onBack, logo, email, amount, discountCode, discountAmount, discountInput, setDiscountInput, discountSaving, applyDiscount, accountPayment=false, title="Payment"}) {
+export function bookingBillingEmail(rentalId) {
+  try { return sessionStorage.getItem('booking-billing-email:' + rentalId) || ''; } catch { return ''; }
+}
+
+export function BookingCardPayment({rentalId, request, onRetry, onBack, logo, email, amount, discountCode, discountAmount, discountInput, setDiscountInput, discountSaving, applyDiscount, accountPayment=false, title="Payment"}) {
   const [phase,setPhase] = useState('loading');
   const [error,setError] = useState('');
+  const [billingEmail,setBillingEmail] = useState(() => bookingBillingEmail(rentalId));
+  const emailField = useRef(null);
   const [discountError,setDiscountError] = useState('');
   const [session,setSession] = useState(null);
   const [complete,setComplete] = useState(false);
@@ -91,9 +97,14 @@ export function BookingCardPayment({request, onRetry, onBack, logo, email, amoun
   },[request]);
   async function pay() {
     if (locked.current || !actions.current || phase!=='ready') return;
+    if (!email && !emailField.current?.reportValidity()) return;
     locked.current=true; setPhase('confirming'); setError('');
     try {
-      const result=await actions.current.confirm({redirect:'if_required'});
+      const address = billingEmail.trim();
+      if (!email && rentalId) {
+        try { sessionStorage.setItem('booking-billing-email:' + rentalId, address); } catch { /* Receipt can still be entered after payment. */ }
+      }
+      const result=await actions.current.confirm({redirect:'if_required', ...(!email ? {email:address} : {})});
       if (result.type==='error') throw Error(result.error.message);
       window.location.assign(session.confirmationUrl);
     } catch (err) {
@@ -108,7 +119,11 @@ export function BookingCardPayment({request, onRetry, onBack, logo, email, amoun
     <h1 ref={heading} tabIndex={-1}>{title}</h1>
     <section className="booking-card-payment secure-payment-screen">
       <p className="payment-method-total">Total due <strong>{total}</strong></p>
-      <p className="receipt-destination"><span>Receipt email</span><strong>{email}</strong></p>
+      {email ? <p className="receipt-destination"><span>Billing email</span><strong>{email}</strong></p> :
+        <label className="receipt-destination"><span>Billing email</span>
+          <input ref={emailField} value={billingEmail} onChange={event => setBillingEmail(event.target.value)}
+            type="email" autoComplete="email" maxLength={254} required readOnly={phase==='confirming'}/>
+        </label>}
       {!accountPayment && (discountCode ? <p className="payment-discount-result"><span>{discountCode} applied</span><strong>−{dollars.format(discountAmount)}</strong></p> :
         <form className="final-discount" onSubmit={async event => {
           event.preventDefault();
