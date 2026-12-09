@@ -368,10 +368,14 @@ function App() {
 
   useEffect(() => {
     if (session?.user?.id) {
-      setPortalDataReady(false);
-      loadPortalData(session.user.id, { stripeReturnRetry: Boolean(returningFromStripeIdentity || returningFromStripePayment) });
+      // Auth emits USER_UPDATED when it sends an enrollment code. Keep that
+      // form mounted while refreshing an account the portal has already loaded.
+      const sameAccount = portalDataReady && profile?.id === session.user.id;
+      if (!sameAccount) setPortalDataReady(false);
+      loadPortalData(session.user.id, { silent: sameAccount });
     }
-  }, [session, returningFromStripeIdentity, returningFromStripePayment]);
+  }, [session?.user?.id, session?.user?.email, session?.user?.phone_confirmed_at, session?.access_token,
+    returningFromStripeIdentity, returningFromStripePayment]);
 
   useEffect(() => {
     if (!portalDataReady || !session?.access_token || identityReturnHandledRef.current) return;
