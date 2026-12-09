@@ -26,3 +26,15 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   global: { fetch: createAuthFetch((...args) => fetch(...args)) },
   auth: { detectSessionInUrl: !merchantRoute },
 });
+
+// Keep the email flow available while the project's SMS provider is offline.
+export async function phoneProviderEnabled() {
+  try {
+    const response = await fetch(supabaseUrl + '/auth/v1/settings', {
+      headers: { apikey: supabaseAnonKey },
+    });
+    if (!response.ok) return false;
+    const settings = await response.json();
+    return settings.external?.phone === true && settings.phone_autoconfirm === false;
+  } catch { return false; }
+}

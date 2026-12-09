@@ -1,3 +1,5 @@
+import { BookingEmail, PhoneAccess, PhoneChoices, PhoneEnrollment } from './PhoneAccess.jsx';
+import { usLoginPhone } from './phoneAccess.js';
 import { BookingCardPayment, preloadStripe } from './BookingCardPayment.jsx';
 import { transferRentalDocument } from './documentTransfer.js';
 import { agreementCopy, agreementMarkup, taxRateSuffix } from './agreementCopy.js';
@@ -35,7 +37,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { supabase } from './supabaseClient';
+import { supabase, phoneProviderEnabled } from './supabaseClient';
 import { withRequestDeadline, withReadRetry } from './requestDeadline';
 import BookingPreviewFleet from './BookingPreviewFleet';
 import BirthdayInput, { readableBirthday } from './BirthdayInput';
@@ -140,6 +142,14 @@ function App() {
   const [startupError, setStartupError] = useState('');
   const [startupAttempt, setStartupAttempt] = useState(0);
   const [message, setMessage] = useState('');
+  const [phoneEnabled, setPhoneEnabled] = useState(false);
+  const [phoneMode, setPhoneMode] = useState('');
+  useEffect(() => {
+    let active = true;
+    phoneProviderEnabled().then(enabled => { if (active) setPhoneEnabled(enabled); });
+    return () => { active = false; };
+  }, []);
+  const publicPhoneAccess = phoneEnabled && !adminBookingToken && !merchantDocumentsRoute;
   const [emailOtpSent, setEmailOtpSent] = useState(false);
   const checkingEmailCode = useRef(false);
   const sendingEmailCode = useRef(false);
@@ -1510,7 +1520,7 @@ function loadSavedBookingFromWebsite() {
       last_name: legalName.lastName,
       full_name: nextProfile.full_name || '',
       date_of_birth: nextProfile.date_of_birth || '',
-      phone: nextProfile.phone || '',
+      phone: nextProfile.phone || (session?.user?.phone_confirmed_at ? usLoginPhone(session.user.phone) : ''),
       intended_vehicle_use: nextProfile.intended_vehicle_use || '',
       email_marketing_opt_in: Boolean(nextProfile.email_marketing_opt_in && !nextProfile.email_marketing_unsubscribed_at),
       sms_transactional_opt_in: Boolean(nextProfile.sms_transactional_opt_in && !nextProfile.sms_transactional_opted_out_at),
@@ -1716,7 +1726,7 @@ function loadSavedBookingFromWebsite() {
       const { error } = await supabase.auth.signInWithOtp({
         email,
         options: {
-          shouldCreateUser: !adminBookingToken && !merchantDocumentsRoute,
+          shouldCreateUser: !adminBookingToken && !merchantDocumentsRoute && !phoneEnabled,
           emailRedirectTo: redirectUrl.toString(),
           data: {
             pending_booking: JSON.parse(localStorage.getItem('rentmect_pending_booking') || '{}'),
@@ -1807,6 +1817,7 @@ function loadSavedBookingFromWebsite() {
   }
 
   async function signOut() {
+    setPhoneMode('');
     await supabase.auth.signOut();
     setSession(null);
     if (merchantDocumentsRoute) return;
@@ -1838,7 +1849,7 @@ function loadSavedBookingFromWebsite() {
       notify('Confirm that the birthday exactly matches your government ID.');
       return null;
     }
-    const { data, error } = await supabase.rpc('save_customer_profile_contact_details', {
+    let { data, error } = await supabase.rpc('save_customer_profile_contact_details', {
       p_full_name: profileForm.full_name,
       p_phone: profileForm.phone,
       p_address: null,
@@ -1867,6 +1878,16 @@ function loadSavedBookingFromWebsite() {
       return null;
     }
 
+    if (session.user.phone_confirmed_at && usLoginPhone(data.phone) &&
+        usLoginPhone(data.phone) === usLoginPhone(session.user.phone) &&
+        (!data.phone_verified || data.phone_verification_method === 'admin_in_person')) {
+      const confirmation = await supabase.rpc('confirm_my_login_phone_contact');
+      if (confirmation.error || !confirmation.data?.phone_verified) {
+        notify('Could not confirm your sign-in phone for this booking. Please retry.');
+        return null;
+      }
+      data = confirmation.data;
+    }
     const { data: preferenceData, error: preferenceError } = await supabase.rpc('set_email_marketing_preference', {
       p_opt_in: Boolean(profileForm.email_marketing_opt_in),
     });
@@ -3337,12 +3358,28 @@ function loadSavedBookingFromWebsite() {
 
   if (session && adminBookingToken && !adminBookingClaimed) return <LoadingScreen />;
 
+  const loginPhoneMatches = Boolean(session?.user?.phone_confirmed_at && usLoginPhone(profileForm.phone) &&
+    usLoginPhone(profileForm.phone) === usLoginPhone(session.user.phone));
+  const enrollment = publicPhoneAccess && profile?.id === session?.user?.id && profile?.role === 'client' && session?.user?.email_confirmed_at
+    ? <PhoneEnrollment key={session.user.id} user={session.user} contactPhone={profile?.phone || ''} /> : null;
   if (!session) {
+    const phoneChoices = publicPhoneAccess && <PhoneChoices disabled={emailAuthBusy || checkoutExpired} onChoose={mode => {
+      setEmailOtp('');
+      setEmailOtpSent(false);
+      setMessage('');
+      setPhoneMode(mode);
+    }} />;
+    let pendingBooking;
+    try { pendingBooking = JSON.parse(localStorage.getItem('rentmect_pending_booking') || 'null'); } catch { /* storage unavailable */ }
+    const phoneForm = publicPhoneAccess && phoneMode && <PhoneAccess key={phoneMode} mode={phoneMode}
+      expired={checkoutExpired} onBack={() => setPhoneMode('')}
+      booking={{ pending_booking: pendingBooking, pending_booking_id: pendingBookingId || getBookingIdFromUrl() || '' }} />;
     if (checkoutIntent && bookingPreviewCheckoutMode && !resumeRentalId) {
       return (
         <PreviewGuestExperience
           page={previewPage}
           setPage={setPreviewPage}
+          phoneChoices={phoneChoices} phoneForm={phoneForm}
           authForm={authForm}
           setAuthForm={setAuthForm}
           handleAuth={handleAuth}
@@ -3366,6 +3403,7 @@ function loadSavedBookingFromWebsite() {
     }
     return (
         <AuthScreen
+          phoneChoices={phoneChoices} phoneForm={phoneForm}
           authForm={authForm}
           setAuthForm={setAuthForm}
           handleAuth={handleAuth}
@@ -3408,6 +3446,13 @@ function loadSavedBookingFromWebsite() {
     <a className="primary-btn" href={window.location.pathname}>Back to my account</a>
   </main>;
 
+  if (!session.user.email && session.user.phone_confirmed_at && (checkoutIntent || wizardOpen || accountPayRoute.startsWith('#account-payment?'))) {
+    return <main className="auth-screen"><div className="auth-card">
+      {checkoutIntent && checkoutSecondsRemaining !== null && <CheckoutHoldTimer secondsRemaining={checkoutSecondsRemaining} expired={checkoutExpired} compact />}
+      <BookingEmail onBack={signOut} />
+    </div></main>;
+  }
+
   if (accountPayRoute.startsWith('#account-payment?')) {
     const params = new URLSearchParams(accountPayRoute.split('?')[1]);
     return <AccountPaymentPage key={accountPayRoute} type={params.get('type')} id={params.get('id')}
@@ -3448,6 +3493,7 @@ function loadSavedBookingFromWebsite() {
           setConfirmedBirthDate={setConfirmedBirthDate}
           identityCorrectionTarget={identityCorrectionTarget}
           setIdentityCorrectionTarget={setIdentityCorrectionTarget}
+          enrollment={enrollment}
           userEmail={userEmail}
           emailVerified={emailVerified}
           phoneCode={phoneCode}
@@ -3460,6 +3506,7 @@ function loadSavedBookingFromWebsite() {
           }}
           sendingCode={sendingCode}
           verifyingCode={verifyingCode}
+          loginPhoneMatches={loginPhoneMatches}
           phoneVerified={phoneVerified}
           contactStepCompleted={contactStepCompleted}
           continueContact={continuePreviewContact}
@@ -3573,6 +3620,7 @@ function loadSavedBookingFromWebsite() {
             {currentRental ? 'Resume Reservation' : 'Create Reservation'}
           </button>}
         </div>
+        {enrollment}
         <PortalDataHealth health={portalHealth} onRetry={retryPortalSection} />
 
         {checkoutHoldActive && (
@@ -4138,6 +4186,7 @@ function loadSavedBookingFromWebsite() {
           }}
           sendingCode={sendingCode}
           verifyingCode={verifyingCode}
+          loginPhoneMatches={loginPhoneMatches}
           phoneVerified={phoneVerified}
           bookingFlowTestMode={bookingFlowTestMode}
           checkoutVehicleChoices={checkoutVehicleChoices}
@@ -4399,8 +4448,8 @@ function WizardModal({
   verifyPhoneCode,
   sendingCode,
   verifyingCode,
-  phoneVerified,
-  bookingFlowTestMode,
+  loginPhoneMatches,
+  phoneVerified,  bookingFlowTestMode,
   checkoutVehicleChoices,
   inventoryStatus,
   retryInventory,
@@ -4562,11 +4611,11 @@ function WizardModal({
                 <SmsVerificationDisclosure />
 
                 <button className="primary-btn" type="button" onClick={sendPhoneCode} disabled={sendingCode || verifyingCode || phoneVerified}>
-                  {phoneVerified ? 'Phone Verified' : sendingCode ? 'Saving & sending...' : 'Save Details & Send Verification Code'}
+                  {phoneVerified ? 'Phone Verified' : loginPhoneMatches ? 'Save details with verified phone' : sendingCode ? 'Saving & sending...' : 'Save Details & Send Verification Code'}
                 </button>
-                {!phoneVerified && <small>Your renter details and phone number are saved automatically before the code is sent.</small>}
+                {!phoneVerified && !loginPhoneMatches && <small>Your renter details and phone number are saved automatically before the code is sent.</small>}
 
-                {!phoneVerified && <CheckoutPhoneCode value={phoneCode} busy={verifyingCode} sending={sendingCode}
+                {!phoneVerified && !loginPhoneMatches && <CheckoutPhoneCode value={phoneCode} busy={verifyingCode} sending={sendingCode}
                   onChange={(code) => { setWizardReminder(null); setPhoneCode(code); }}
                   onComplete={verifyPhoneCode} />}
               </>}
@@ -5499,6 +5548,7 @@ function PreviewVehicleGallery({ vehicle, compact = false, badge = '' }) {
 function PreviewGuestExperience({
   page,
   setPage,
+  phoneChoices, phoneForm,
   authForm,
   setAuthForm,
   handleAuth,
@@ -5553,7 +5603,7 @@ function PreviewGuestExperience({
     const adminManagedBooking = Boolean(adminBookingHandoff?.rental_id);
     const returningPath = adminBookingHandoff?.customer_path === 'returning';
     const publicSignIn = directCheckout && !adminManagedBooking;
-    const emailForm = (
+    const emailForm = phoneForm || (
       <form className="preview-auth-section" onSubmit={emailOtpSent ? (event) => event.preventDefault() : handleAuth}>
         {!publicSignIn && <div className="preview-section-number">1</div>}
         <div className="preview-section-content">
@@ -5598,6 +5648,7 @@ function PreviewGuestExperience({
           </button>}
           {message && <p className="preview-inline-message" role="status" aria-live="polite">{message}</p>}
           {emailOtpSent && <EmailCodeRecovery retryAt={emailRetryAt} busy={emailAuthBusy} resend={handleAuth} changeEmail={changeEmail} />}
+          {phoneChoices}
           <p hidden={publicSignIn} className="preview-security-note"><ShieldCheck size={16} /> {adminManagedBooking
             ? 'The link never signs anyone in automatically. The booking email must be verified.'
             : 'Returning customers receive the same secure code—no temporary passwords.'}</p>
@@ -5748,6 +5799,7 @@ function PreviewCheckout({
   setConfirmedBirthDate,
   identityCorrectionTarget,
   setIdentityCorrectionTarget,
+  enrollment,
   userEmail,
   emailVerified,
   phoneCode,
@@ -5757,8 +5809,8 @@ function PreviewCheckout({
   verifyPhoneCode,
   sendingCode,
   verifyingCode,
-  phoneVerified,
-  contactStepCompleted,
+  loginPhoneMatches,
+  phoneVerified,  contactStepCompleted,
   continueContact,
   reservationSaving,
   currentRental,
@@ -5960,6 +6012,7 @@ function PreviewCheckout({
             <button className="preview-text-button" type="button" onClick={signOut}>Sign out</button>
           </div>
 
+          {enrollment}
           <PreviewCheckoutSection sectionKey="contact" number="1" title="Contact information" summary={contactStepCompleted ? `${profileForm.full_name} • Phone verified` : 'Tell us who will be driving'} completed={contactStepCompleted} open={activeSection === 'contact'} onOpen={() => setActiveSection('contact')}>
             {correctingIdentity && <div className="identity-correction-notice" role="status">
               <strong>Correct only the highlighted identity information.</strong>
@@ -5992,9 +6045,9 @@ function PreviewCheckout({
               </>}
             </div>
             {!correctingIdentity && <div className="preview-inline-actions">
-              <button className="preview-secondary-button" type="button" onClick={sendPhoneCode} disabled={sendingCode || verifyingCode || phoneVerified}>{phoneVerified ? 'Phone verified' : sendingCode ? 'Saving & sending…' : 'Save details & send verification code'}</button>
-              {!phoneVerified && <small>Your renter details and phone number are saved automatically before the code is sent.</small>}
-              {!phoneVerified && <CheckoutPhoneCode value={phoneCode} busy={verifyingCode} sending={sendingCode}
+              <button className="preview-secondary-button" type="button" onClick={sendPhoneCode} disabled={sendingCode || verifyingCode || phoneVerified}>{phoneVerified ? 'Phone verified' : loginPhoneMatches ? 'Save details with verified phone' : sendingCode ? 'Saving & sending…' : 'Save details & send verification code'}</button>
+              {!phoneVerified && !loginPhoneMatches && <small>Your renter details and phone number are saved automatically before the code is sent.</small>}
+              {!phoneVerified && !loginPhoneMatches && <CheckoutPhoneCode value={phoneCode} busy={verifyingCode} sending={sendingCode}
                 onChange={setPhoneCode} onComplete={verifyPhoneCode} />}
             </div>}
             {(correctingIdentity || phoneVerified) && <button className="preview-primary-button" type="button" onClick={continueContact} disabled={verifyingCode || reservationSaving || checkoutExpired}>{reservationSaving ? 'Continuing…' : correctingIdentity ? 'Save correction & return to Identity' : 'Continue'} <ChevronRight size={18} /></button>}
@@ -6197,6 +6250,7 @@ function EmailCodeRecovery({ retryAt, busy, resend, changeEmail }) {
 }
 
 function AuthScreen({
+  phoneChoices, phoneForm,
   authForm,
   setAuthForm,
   handleAuth,
@@ -6231,7 +6285,10 @@ function AuthScreen({
 
   return (
     <div className="auth-screen">
-      <form className="auth-card" onSubmit={emailOtpSent ? (event) => event.preventDefault() : handleAuth}>
+      {phoneForm ? <div className="auth-card">
+        {checkoutIntent && checkoutSecondsRemaining !== null && <CheckoutHoldTimer secondsRemaining={checkoutSecondsRemaining} expired={checkoutExpired} compact />}
+        {phoneForm}
+      </div> : <form className="auth-card" onSubmit={emailOtpSent ? (event) => event.preventDefault() : handleAuth}>
         <header className="auth-heading">
           <img className="auth-logo" src={logoUrl} alt="Rent Me CT" width="512" height="180" />
           <span className="auth-portal-label">Client portal</span>
@@ -6282,8 +6339,9 @@ function AuthScreen({
 
         {emailOtpSent && <EmailCodeRecovery retryAt={emailRetryAt} busy={emailAuthBusy} resend={handleAuth} changeEmail={changeEmail} />}
 
+        {phoneChoices}
         <p className="auth-legal-links">By continuing, you acknowledge the <a href="https://rentmect.com/terms.html" target="_blank" rel="noopener noreferrer">Website and SMS Terms</a> and <a href="https://rentmect.com/privacy-policy.html" target="_blank" rel="noopener noreferrer">Privacy Policy</a>.</p>
-      </form>
+      </form>}
     </div>
   );
 }
