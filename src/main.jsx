@@ -925,11 +925,14 @@ function App() {
 
   const couponQuote = couponResult?.quote;
   const tier = standardEstimate?.under25 ? 'under_25_' : '';
+  const quotedRental = Number(couponQuote?.[tier ? 'under_25_rental_total' : 'base_rental_total']);
+  const quotedTax = Number(couponQuote?.[tier + 'tax_amount']);
+  const quotedDeposit = Number(couponQuote?.[tier + 'security_deposit']);
+  const quotedTotal = Number(couponQuote?.[tier + 'total_due_today']);
   const estimate = couponQuote && standardEstimate ? {
-    ...standardEstimate, rentalTotal: Number(couponQuote[tier ? 'under_25_rental_total' : 'base_rental_total']),
-    taxAmount: Number(couponQuote[tier + 'tax_amount']), securityDeposit: Number(couponQuote[tier + 'security_deposit']),
-    serviceFeeTotal: Number(couponQuote[tier + 'total_due_today']) - Number(couponQuote[tier + 'security_deposit']) - Number(couponQuote[tier + 'tax_amount']) - Number(couponQuote[tier ? 'under_25_rental_total' : 'base_rental_total']),
-    tourism: Number(couponQuote.tourism_surcharge), checkoutTotal: Number(couponQuote[tier + 'total_due_today']) - Number(couponQuote[tier + 'security_deposit']),
+    ...standardEstimate, rentalTotal: quotedRental, taxAmount: quotedTax, securityDeposit: quotedDeposit,
+    serviceFeeTotal: quotedTotal - quotedDeposit - quotedTax - quotedRental,
+    tourism: Number(couponQuote.tourism_surcharge), checkoutTotal: quotedTotal - quotedDeposit,
   } : standardEstimate;
   function changeBookingCoupon(code) {
     setBookingCoupon(code);
@@ -2754,6 +2757,7 @@ function loadSavedBookingFromWebsite() {
     setTripChangeChoice(choice);
     setExtensionPreview(null);
     setSelectedExtensionVehicleId('');
+    setTripCoupon('');
     if (choice === 'extend') setExtensionMode('extend');
     if (choice === 'exchange') setExtensionMode('switch');
 
