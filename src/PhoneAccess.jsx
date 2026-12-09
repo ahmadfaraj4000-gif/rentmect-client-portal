@@ -13,7 +13,7 @@ export function PhoneChoices({ onChoose, disabled }) {
   </div>;
 }
 
-export function PhoneAccess({ mode, accountId, initialPhone = '', onBack, booking, expired = false }) {
+export function PhoneAccess({ mode, accountId, initialPhone = '', onBack, onCreateAccount, booking, expired = false }) {
   const [number, setNumber] = useState(initialPhone);
   const [destination, setDestination] = useState('');
   const [code, setCode] = useState('');
@@ -50,7 +50,8 @@ export function PhoneAccess({ mode, accountId, initialPhone = '', onBack, bookin
       setMessage(error ? 'Please wait before requesting another text.' : 'Enter the code from your latest text.');
     } catch {
       setMessage(mode === 'enroll' ? 'Could not add this number. Check the number or contact the office.' :
-        'Could not send a code. Check the number. If you rented with email, use email to open your account.');
+        mode === 'signin' ? 'Could not send a sign-in code. New renter? Create an account below. Previously rented with email? Use email instead.' :
+        'Could not send a signup code. Check the number. If you previously rented with email, use email instead.');
     } finally { working.current = false; setBusy(false); }
   }
   async function verify(token) {
@@ -84,6 +85,7 @@ export function PhoneAccess({ mode, accountId, initialPhone = '', onBack, bookin
       <button type="button" className="text-action" disabled={busy} onClick={() => { setDestination(''); setCode(''); setMessage(''); }}>Change number</button>
     </> : <button className="primary-btn" disabled={busy || expired}>Text me a code</button>}
     {message && <p role="status">{message}</p>}
+    {mode === 'signin' && !destination && <button type="button" className="secondary-btn" disabled={busy || expired} onClick={() => onCreateAccount(number)}>Create account with phone</button>}
     <button type="button" className="text-action" disabled={busy} onClick={onBack}>{mode === 'enroll' ? 'Cancel' : 'Use email instead'}</button>
   </form>;
 }

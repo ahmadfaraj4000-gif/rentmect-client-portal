@@ -3376,7 +3376,11 @@ function loadSavedBookingFromWebsite() {
     let pendingBooking;
     try { pendingBooking = JSON.parse(localStorage.getItem('rentmect_pending_booking') || 'null'); } catch { /* storage unavailable */ }
     const phoneForm = publicPhoneAccess && phoneMode && <PhoneAccess key={phoneMode} mode={phoneMode}
-      expired={checkoutExpired} onBack={() => setPhoneMode('')}
+      expired={checkoutExpired} initialPhone={authForm.phone} onBack={() => setPhoneMode('')}
+      onCreateAccount={number => {
+        setAuthForm(current => ({ ...current, phone: number }));
+        setPhoneMode('signup');
+      }}
       booking={{ pending_booking: pendingBooking, pending_booking_id: pendingBookingId || getBookingIdFromUrl() || '' }} />;
     if (checkoutIntent && bookingPreviewCheckoutMode && !resumeRentalId) {
       return (
