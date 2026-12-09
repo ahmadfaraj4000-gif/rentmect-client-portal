@@ -85,3 +85,5 @@
 .trip-quote-skeleton i {height:16px;border-radius:6px}
 .trip-quote-skeleton i:last-child {width:65%}
 .extension-request-form .primary-btn:active,.secure-payment-screen button:active,.extension-alternative:active {background:#000;color:#fff}
+
+.receipt-destination input { width:100%; box-sizing:border-box; border:1px solid #bdc9c2; border-radius:8px; padding:.7rem; font:inherit; font-size:16px; }

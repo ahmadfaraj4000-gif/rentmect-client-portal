@@ -1,6 +1,6 @@
 import { BookingEmail, PhoneAccess, PhoneChoices, PhoneEnrollment } from './PhoneAccess.jsx';
 import { usLoginPhone } from './phoneAccess.js';
-import { BookingCardPayment, preloadStripe } from './BookingCardPayment.jsx';
+import { BookingCardPayment, bookingBillingEmail, preloadStripe } from './BookingCardPayment.jsx';
 import { transferRentalDocument } from './documentTransfer.js';
 import { agreementCopy, agreementMarkup, taxRateSuffix } from './agreementCopy.js';
 import { additionalChargeBalance } from './additionalChargeBalance.js';
@@ -163,14 +163,14 @@ function App() {
   const [agreementSaving, setAgreementSaving] = useState(false);
   const [paymentSaving, setPaymentSaving] = useState(false);
   const [discountSaving, setDiscountSaving] = useState(false);
-  const [discountInput, setDiscountInput] = useState(() =>
-    String(new URLSearchParams(window.location.search).get('promo') || '')
+  const [discountInput, setDiscountInput] = useState('');
+  const [bookingCoupon, setBookingCoupon] = useState(() =>
+    String(new URLSearchParams(window.location.search).get('appliedCoupon') || '')
       .trim()
       .toUpperCase()
       .replace(/[^A-Z0-9-]/g, '')
       .slice(0, 24)
   );
-  const [bookingCoupon, setBookingCoupon] = useState(discountInput);
   const [bookingCouponResult, setBookingCouponResult] = useState(null);
   const [identitySaving, setIdentitySaving] = useState(false);
   const [identityNameConfirmationOpen, setIdentityNameConfirmationOpen] = useState(false);
@@ -936,10 +936,10 @@ function App() {
   } : standardEstimate;
   function changeBookingCoupon(code) {
     setBookingCoupon(code);
-    setDiscountInput(code);
+    setDiscountInput('');
     const target = new URL(window.location.href);
-    if (code) target.searchParams.set('promo', code);
-    else target.searchParams.delete('promo');
+    if (code) target.searchParams.set('appliedCoupon', code);
+    else target.searchParams.delete('appliedCoupon');
     window.history.replaceState(window.history.state, '', target);
   }
   const earlyCouponField = selectedVehicle && !bookingFlowTestMode && !currentRental && <div className="trip-coupon-entry">
@@ -1984,12 +1984,15 @@ function loadSavedBookingFromWebsite() {
     }));
   }
 
+  const savingPhoneDetails = useRef(false);
   async function sendPhoneCode() {
+    if (savingPhoneDetails.current) return;
     if (!normalizeUSPhone(profileForm.phone)) {
       notify('Enter a valid 10-digit US phone number to receive the verification code.');
       return;
     }
 
+    savingPhoneDetails.current = true;
     setPhoneCode('');
     setSendingCode(true);
     try {
@@ -2006,8 +2009,7 @@ function loadSavedBookingFromWebsite() {
       }
       if (savedProfile.phone_verified && (savedProfile.phone_verification_method !== 'admin_in_person' || staffConfirmedApplies)) {
         setPhoneVerified(true);
-        notify('This phone number is already verified.', 'success');
-        return;
+        return true;
       }
 
       const { data, error } = await supabase.functions.invoke('send-phone-code', {
@@ -2025,6 +2027,7 @@ function loadSavedBookingFromWebsite() {
     } catch (error) {
       notify(error?.message || 'Failed to send verification code.');
     } finally {
+      savingPhoneDetails.current = false;
       setSendingCode(false);
     }
   }
@@ -2104,7 +2107,7 @@ function loadSavedBookingFromWebsite() {
     if (!session?.user?.id) return null;
 
     if (currentRental) return currentRental;
-    if (!bookingFlowTestMode && (discountInput !== bookingCoupon || (bookingCoupon && !couponQuote))) {
+    if (!bookingFlowTestMode && (discountInput.trim() || (bookingCoupon && !couponQuote))) {
       notify(couponResult?.error || 'Apply or clear the coupon before continuing.');
       return null;
     }
@@ -2937,6 +2940,14 @@ function loadSavedBookingFromWebsite() {
     setWizardOpen(true);
   }
 
+  function warmBookingPayment() {
+    preloadStripe();
+    if (!currentRental?.id || currentRental.merchant_id || bookingFlowTestMode) return;
+    void supabase.functions.invoke('stripe-web-hook', {body: {
+      action:'prepare_booking_checkout', rentalId:currentRental.id, returnUrl:window.location.href,
+    }}).catch(() => {}); // Final checkout retries preparation on demand.
+  }
+
   async function callStripeIdentity(action, redirectToStripe = false, retryTransientReturn = true) {
     if (!session?.access_token || identitySaving) return null;
     setIdentitySaving(true);
@@ -2950,7 +2961,7 @@ function loadSavedBookingFromWebsite() {
           if (value) returnUrl.searchParams.set(key, value);
         }
       }
-      const preparePayment = Boolean(userEmail) && action === 'create_identity_verification' && redirectToStripe &&
+      const preparePayment = action === 'create_identity_verification' && redirectToStripe &&
         bookingPreviewCheckoutMode && (cars2BookingHandoff || resumeRentalId) && !adminBookingRentalId && currentRental?.id;
       if (preparePayment) preloadStripe();
       const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/stripe-web-hook`, {
@@ -3099,7 +3110,7 @@ function loadSavedBookingFromWebsite() {
       return;
     }
 
-    if (userEmail && presentation !== 'inline' && rental && [rental.rental_total,rental.tax_amount,rental.security_deposit,rental.service_fee_total].some(value=>Number(value)>0)) {
+    if (presentation !== 'inline' && rental && [rental.rental_total,rental.tax_amount,rental.security_deposit,rental.service_fee_total].some(value=>Number(value)>0)) {
       setPaymentSaving(false);
       openAccountPayment('rental',rental.id,rental.id);
       return;
@@ -3123,7 +3134,7 @@ function loadSavedBookingFromWebsite() {
     const cancelUrl = new URL(returnUrl);
     cancelUrl.searchParams.set('payment', 'stripe_cancelled');
     const checkoutPayload = {
-      action:'create_checkout',targetType:'rental',rentalId:rental.id, ...(userEmail ? {presentation:'inline'} : {}),
+      action:'create_checkout',targetType:'rental',rentalId:rental.id, presentation:'inline',
       successUrl:successUrl.toString(),cancelUrl:cancelUrl.toString(),
     };
 
@@ -3149,7 +3160,6 @@ function loadSavedBookingFromWebsite() {
       return;
     }
 
-    if (!userEmail && data?.url && goToHostedPayment(data.url)) return;
     if (presentation==='inline' && data?.clientSecret && data?.sessionId && data?.publishableKey) {
       successUrl.searchParams.set('session_id',data.sessionId);
       return {...data,confirmationUrl:successUrl.toString()};
@@ -3193,7 +3203,7 @@ function loadSavedBookingFromWebsite() {
 
   async function nextWizardStep(options = {}) {
     const phoneJustVerified = options?.phoneJustVerified === true;
-    const contactReady = Boolean(profile?.id && (phoneVerified || phoneJustVerified));
+    const contactReady = phoneJustVerified || Boolean(profile?.id && phoneVerified);
 
     if (wizardStep === 0 && !contactReady) {
       notify('Verify your phone number before continuing.');
@@ -3225,7 +3235,7 @@ function loadSavedBookingFromWebsite() {
       return;
     }
     if ((wizardStep === 0 || wizardStep === 1) && currentRental) {
-      setWizardStep(getNextGuidedStep());
+      setWizardStep(phoneJustVerified ? Math.max(2,getNextGuidedStep()) : getNextGuidedStep());
       return;
     }
 
@@ -3564,7 +3574,9 @@ function loadSavedBookingFromWebsite() {
           phoneCode={phoneCode}
           setPhoneCode={setPhoneCode}
           updateProfilePhone={updateProfilePhone}
-          sendPhoneCode={sendPhoneCode}
+          sendPhoneCode={async () => {
+            if (await sendPhoneCode()) await continuePreviewContact({phoneJustVerified:true});
+          }}
           verifyPhoneCode={async (code) => {
             const verified = await verifyPhoneCode(code);
             if (verified) await continuePreviewContact({ phoneJustVerified: true });
@@ -3629,6 +3641,7 @@ function loadSavedBookingFromWebsite() {
           onCancel={() => setIdentityNameConfirmationOpen(false)}
           onCorrect={editDetailsBeforeIdentity}
           onConfirm={confirmIdentityVerification}
+          onMatch={warmBookingPayment}
         />}
         {agreementModalOpen && (
           <FlowStepErrorBoundary label="rental agreement" onClose={() => setAgreementModalOpen(false)}>
@@ -3999,7 +4012,7 @@ function loadSavedBookingFromWebsite() {
               </section>
             )}
 
-            {paymentPaid && !currentRental?.rental_receipt_destinations?.email && <BookingEmail rentalId={currentRental.id} initialEmail={userEmail} onSaved={recordReceiptEmail} />}
+            {paymentPaid && !currentRental?.rental_receipt_destinations?.email && <BookingEmail rentalId={currentRental.id} initialEmail={userEmail || bookingBillingEmail(currentRental.id)} onSaved={recordReceiptEmail} />}
             {paymentPaid && <section className="panel" id="profile">
               <p className="eyebrow">Profile</p>
               <h3>Customer Information</h3>
@@ -4210,6 +4223,7 @@ function loadSavedBookingFromWebsite() {
         onCancel={() => setIdentityNameConfirmationOpen(false)}
         onCorrect={editDetailsBeforeIdentity}
         onConfirm={confirmIdentityVerification}
+        onMatch={warmBookingPayment}
       />}
 
       {agreementModalOpen && (
@@ -4253,7 +4267,9 @@ function loadSavedBookingFromWebsite() {
           phoneCode={phoneCode}
           setPhoneCode={setPhoneCode}
           updateProfilePhone={updateProfilePhone}
-          sendPhoneCode={sendPhoneCode}
+          sendPhoneCode={async () => {
+            if (await sendPhoneCode()) await nextWizardStep({phoneJustVerified:true});
+          }}
           verifyPhoneCode={async (code) => {
             const verified = await verifyPhoneCode(code);
             if (verified) await nextWizardStep({ phoneJustVerified: true });
@@ -4406,13 +4422,6 @@ function TripQuoteSkeleton() {
   </div>;
 }
 
-function goToHostedPayment(value) {
-  const target = new URL(value);
-  if (target.origin !== 'https://checkout.stripe.com') return false;
-  window.location.assign(target.href);
-  return true;
-}
-
 function AccountPaymentPage({type,id,rentalId,email,onBack}) {
   const [request,setRequest] = useState(null);
   const started = useRef(false);
@@ -4425,9 +4434,8 @@ function AccountPaymentPage({type,id,rentalId,email,onBack}) {
       else {url.searchParams.set('billing','1');url.searchParams.set('statement',rentalId);}
       url.searchParams.set('payment','stripe_success');
       const {data,error} = await supabase.functions.invoke('stripe-web-hook',{body:{
-        action:'create_checkout',...(email ? {presentation:'inline'} : {}),targetType:type,[targetKey]:id,successUrl:url.toString(),
+        action:'create_checkout',presentation:'inline',targetType:type,[targetKey]:id,successUrl:url.toString(),
       }});
-      if (!email && !error && data?.url && goToHostedPayment(data.url)) return;
       if (error || !data?.clientSecret) {
         let detail=data?.error;
         try {detail ||= (await error?.context?.clone().json())?.error;} catch {}
@@ -4440,7 +4448,7 @@ function AccountPaymentPage({type,id,rentalId,email,onBack}) {
     setRequest(prepare().then(session=>({session}),error=>({error})));
   }
   useEffect(()=>{if(!started.current){started.current=true;load();}},[]);
-  return <main className="final-payment-page">{request && <BookingCardPayment request={request} onRetry={load}
+  return <main className="final-payment-page">{request && <BookingCardPayment rentalId={rentalId} request={request} onRetry={load}
     onBack={onBack} logo={logoUrl} email={email} accountPayment
     title={type==='extension'?'Trip change payment':'Balance payment'}/>}</main>;
 }
@@ -5952,7 +5960,7 @@ function PreviewCheckout({
   const adminManagedBooking = Boolean(adminBookingHandoff?.rental_id);
   const returningAdminPath = adminBookingHandoff?.customer_path === 'returning';
 
-  const inlinePayment = Boolean(userEmail) && (publicBooking || adminManagedBooking) && !paymentPartiallyPaid && !isBookingFlowTestVehicle(vehicle) && total > 0;
+  const inlinePayment = (publicBooking || adminManagedBooking) && !paymentPartiallyPaid && !isBookingFlowTestVehicle(vehicle) && total > 0;
   const [paymentRequest, setPaymentRequest] = useState(null);
   const openingPayment = useRef(false);
   const [paymentPage, setPaymentPage] = useState(() => window.location.hash === '#secure-payment');
@@ -6035,7 +6043,7 @@ function PreviewCheckout({
         <CheckCircle2 size={48} />
         <h1>Payment received</h1>
         <p>Enter your email for your receipt and signed agreement, then view your booking confirmation.</p>
-        <BookingEmail rentalId={currentRental.id} initialEmail={userEmail} onSaved={recordReceiptEmail} />
+        <BookingEmail rentalId={currentRental.id} initialEmail={userEmail || bookingBillingEmail(currentRental.id)} onSaved={recordReceiptEmail} />
       </main>
     </div>;
   }
@@ -6076,7 +6084,7 @@ function PreviewCheckout({
 
   if (paymentPage && paymentRequest?.key === paymentKey && inlinePayment) {
     return <main className="final-payment-page">
-      <BookingCardPayment request={paymentRequest.result} onRetry={openPayment} onBack={backToReview}
+      <BookingCardPayment rentalId={currentRental.id} request={paymentRequest.result} onRetry={openPayment} onBack={backToReview}
         logo={logoUrl} email={userEmail} amount={amountDue} discountCode={currentRental?.discount_code}
         discountAmount={currentRental?.discount_amount} discountInput={discountInput} setDiscountInput={setDiscountInput}
         discountSaving={discountSaving} applyDiscount={applyCustomerDiscount}/>
@@ -6537,8 +6545,6 @@ function navigateToFleet(reservationForm = {}) {
     if (value) target.searchParams.set(key, value);
   });
 
-  const promo = new URLSearchParams(window.location.search).get('promo');
-  if (promo) target.searchParams.set('promo', promo);
   window.location.assign(target.toString());
 }
 
@@ -6708,7 +6714,7 @@ function IdentityDetailsReview({ legalName, birthday, onEdit, disabled }) {
   </div>;
 }
 
-function IdentityNameConfirmationModal({ fullName, birthday, onCancel, onCorrect, onConfirm }) {
+function IdentityNameConfirmationModal({ fullName, birthday, onCancel, onCorrect, onConfirm, onMatch }) {
   const dialogRef = useDialogFocus(onCancel);
   const [confirmed, setConfirmed] = useState(false);
   const [continuing, setContinuing] = useState(false);
@@ -6729,7 +6735,10 @@ function IdentityNameConfirmationModal({ fullName, birthday, onCancel, onCorrect
         <div className="identity-name-critical-note"><AlertTriangle size={24}/><div><strong>Middle name or initial matters.</strong><span>If your government ID shows a middle name or middle initial, enter it immediately after your legal first name. Missing or mismatched name details can prevent Stripe from verifying you.</span></div></div>
         <IdentityDetailsReview legalName={fullName} birthday={birthday} onEdit={onCorrect} disabled={continuing} />
         <label className="identity-name-confirm-checkbox">
-          <input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)}/>
+          <input type="checkbox" checked={confirmed} onChange={(event) => {
+            setConfirmed(event.target.checked);
+            if (event.target.checked) onMatch();
+          }}/>
           <span><strong>I checked my government ID.</strong> My saved name and birthday match my ID, including any middle name or initial.</span>
         </label>
       </div>
