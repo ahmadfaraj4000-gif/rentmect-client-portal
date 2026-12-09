@@ -2626,3 +2626,9 @@ body:has(.customer-menu[open]) { overflow: hidden; }
 .wizard-modal > .wizard-body { min-height: 0; min-width: 0; overflow-y: auto; }
 .vehicle-date-grid > label { display: grid; gap: 4px; min-width: 0; }
 .vehicle-date-grid :is(input,select) { min-width: 0; width: 100%; box-sizing: border-box; }
+
+.phone-access, .phone-access-actions { display: grid; gap: .8rem; }
+.phone-access { width: 100%; padding: 1rem; box-sizing: border-box; }
+.phone-access label { display: grid; gap: .35rem; font-weight: 600; }
+.phone-access input { min-height: 44px; font: inherit; padding: .55rem; }
+.phone-access-actions { margin-block: .75rem; }
