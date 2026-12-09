@@ -3112,6 +3112,10 @@ function loadSavedBookingFromWebsite() {
     if (bookingId) returnUrl.searchParams.set('booking', bookingId);
     const successUrl = new URL(returnUrl);
     successUrl.searchParams.set('payment', 'stripe_success');
+    if (!userEmail) {
+      successUrl.searchParams.set('preview', '1');
+      successUrl.searchParams.set('resumeRental', rental.id);
+    }
     const cancelUrl = new URL(returnUrl);
     cancelUrl.searchParams.set('payment', 'stripe_cancelled');
     const checkoutPayload = {
@@ -5981,6 +5985,15 @@ function PreviewCheckout({
   }, [paymentPage, paymentRequest, inlinePayment, documentsComplete, contactStepCompleted, identityVerified,
     agreementSigned, checkoutExpired, paymentPaid, paymentKey, currentRental?.id]);
 
+  const receiptStepKey = 'rentmect-receipt-step:' + currentRental?.id;
+  const [completedReceiptStep, setCompletedReceiptStep] = useState(() => {
+    try { return sessionStorage.getItem(receiptStepKey) ? receiptStepKey : ''; } catch { return ''; }
+  });
+  function showConfirmation() {
+    try { sessionStorage.setItem(receiptStepKey,'done'); } catch { /* optional session preference */ }
+    setCompletedReceiptStep(receiptStepKey);
+    window.scrollTo(0,0);
+  }
   const previousDocumentsComplete = useRef(false);
   useEffect(() => {
     const finishedDocuments = documentsComplete && !previousDocumentsComplete.current;
@@ -6020,6 +6033,19 @@ function PreviewCheckout({
     );
   }
 
+  if (paymentPaid && !emailVerified && completedReceiptStep !== receiptStepKey) {
+    return <div className="preview-checkout-shell">
+      <PreviewTopbar />
+      <main className="preview-confirmation">
+        <CheckCircle2 size={48} />
+        <h1>Payment received</h1>
+        <p>Your booking is complete. Add an email for your receipt and signed agreement, or continue to your pickup details.</p>
+        <BookingEmail rentalId={currentRental.id} onVerified={showConfirmation} />
+        <button type="button" className="preview-secondary-button" onClick={showConfirmation}>Skip for now · View booking confirmation</button>
+      </main>
+    </div>;
+  }
+
   if (paymentPaid) {
     return (
       <div className="preview-checkout-shell">
@@ -6029,7 +6055,6 @@ function PreviewCheckout({
           <p className="eyebrow">Booking received</p>
           <h1>Your booking is complete.</h1>
           <p>Payment is recorded. Your pickup details are below.</p>
-          {!emailVerified && <BookingEmail rentalId={currentRental?.id} />}
           <div className="preview-confirmation-trip">
             <strong>{vehicle?.name || 'Your Rent Me CT vehicle'}</strong>
             <span>{formatRentalDate(reservationForm.pickupDate, reservationForm.pickupTime)}</span>

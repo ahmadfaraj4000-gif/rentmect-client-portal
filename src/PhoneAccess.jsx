@@ -112,7 +112,7 @@ export function PhoneEnrollment({ user, contactPhone }) {
   </aside>;
 }
 
-export function BookingEmail({ rentalId }) {
+export function BookingEmail({ rentalId, onVerified }) {
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
   const [sent, setSent] = useState(false);
@@ -136,6 +136,7 @@ export function BookingEmail({ rentalId }) {
         : await supabase.auth.updateUser({email:address}, {emailRedirectTo:redirect.href});
       if (error) throw error;
       setSent(true);
+      if (token) onVerified?.();
       setMessage(token ? 'Email verified.' : 'Check your inbox for your 8-digit Rent Me CT code.');
     } catch (error) { setMessage(error.message); }
     finally { submitting.current = false; setBusy(false); }
