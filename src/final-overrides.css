@@ -2632,3 +2632,10 @@ body:has(.customer-menu[open]) { overflow: hidden; }
 .phone-access label { display: grid; gap: .35rem; font-weight: 600; }
 .phone-access input { min-height: 44px; font: inherit; padding: .55rem; }
 .phone-access-actions { margin-block: .75rem; }
+
+.trip-coupon-entry { margin-block:.6rem; font-size:.85rem; }
+.trip-coupon-entry > label { display:block; font-weight:600; margin-bottom:.2rem; }
+.trip-coupon-entry > div { display:flex; gap:.35rem; align-items:center; }
+.trip-coupon-entry input { width:8.5rem; min-width:0; min-height:36px; padding:.3rem .45rem; font-size:16px; }
+.trip-coupon-entry .preview-secondary-button { width:auto; min-height:36px; padding:.3rem .6rem; font-size:.8rem; }
+.trip-coupon-entry small { display:block; margin-top:.25rem; }

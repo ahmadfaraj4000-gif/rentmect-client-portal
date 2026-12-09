@@ -942,10 +942,10 @@ function App() {
     else target.searchParams.delete('promo');
     window.history.replaceState(window.history.state, '', target);
   }
-  const earlyCouponField = selectedVehicle && !bookingFlowTestMode && !currentRental && <div className="preview-discount-entry">
-    <label>Coupon code (optional)<input value={discountInput} maxLength={24} onChange={event => setDiscountInput(event.target.value.toUpperCase().trim())}/></label>
+  const earlyCouponField = selectedVehicle && !bookingFlowTestMode && !currentRental && <div className="trip-coupon-entry">
+    <label htmlFor="tripCouponCode">Coupon code (optional)</label><div><input id="tripCouponCode" value={discountInput} maxLength={24} onChange={event => setDiscountInput(event.target.value.toUpperCase().trim())}/>
     <button type="button" className="preview-secondary-button" disabled={!discountInput} onClick={() => changeBookingCoupon(discountInput)}>Apply</button>
-    {bookingCoupon && <button type="button" className="preview-secondary-button" onClick={() => changeBookingCoupon('')}>Remove</button>}
+    {bookingCoupon && <button type="button" className="preview-secondary-button" onClick={() => changeBookingCoupon('')}>Remove</button>}</div>
     {bookingCoupon && <small role="status">{couponQuote ? bookingCoupon + ' applied · Total due ' + money(couponQuote[tier + 'total_due_today']) : couponResult?.error || 'Checking coupon…'}</small>}
   </div>;
 
@@ -2562,10 +2562,6 @@ function loadSavedBookingFromWebsite() {
       return;
     }
 
-    if (session.user.phone_confirmed_at && !session.user.email_confirmed_at) {
-      setAgreementError('Confirm your booking email before signing.');
-      return;
-    }
     if (!agreementChecked) {
       notify('Check the agreement box first.');
       return;
@@ -2950,7 +2946,7 @@ function loadSavedBookingFromWebsite() {
           if (value) returnUrl.searchParams.set(key, value);
         }
       }
-      const preparePayment = action === 'create_identity_verification' && redirectToStripe &&
+      const preparePayment = Boolean(userEmail) && action === 'create_identity_verification' && redirectToStripe &&
         bookingPreviewCheckoutMode && (cars2BookingHandoff || resumeRentalId) && !adminBookingRentalId && currentRental?.id;
       if (preparePayment) preloadStripe();
       const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/stripe-web-hook`, {
@@ -3099,7 +3095,7 @@ function loadSavedBookingFromWebsite() {
       return;
     }
 
-    if (presentation !== 'inline' && rental && [rental.rental_total,rental.tax_amount,rental.security_deposit,rental.service_fee_total].some(value=>Number(value)>0)) {
+    if (userEmail && presentation !== 'inline' && rental && [rental.rental_total,rental.tax_amount,rental.security_deposit,rental.service_fee_total].some(value=>Number(value)>0)) {
       setPaymentSaving(false);
       openAccountPayment('rental',rental.id,rental.id);
       return;
@@ -3119,7 +3115,7 @@ function loadSavedBookingFromWebsite() {
     const cancelUrl = new URL(returnUrl);
     cancelUrl.searchParams.set('payment', 'stripe_cancelled');
     const checkoutPayload = {
-      action:'create_checkout',targetType:'rental',rentalId:rental.id,presentation:'inline',
+      action:'create_checkout',targetType:'rental',rentalId:rental.id, ...(userEmail ? {presentation:'inline'} : {}),
       successUrl:successUrl.toString(),cancelUrl:cancelUrl.toString(),
     };
 
@@ -3145,6 +3141,7 @@ function loadSavedBookingFromWebsite() {
       return;
     }
 
+    if (!userEmail && data?.url && goToHostedPayment(data.url)) return;
     if (presentation==='inline' && data?.clientSecret && data?.sessionId && data?.publishableKey) {
       successUrl.searchParams.set('session_id',data.sessionId);
       return {...data,confirmationUrl:successUrl.toString()};
@@ -3443,7 +3440,6 @@ function loadSavedBookingFromWebsite() {
     if (checkoutIntent && bookingPreviewCheckoutMode && !resumeRentalId) {
       return (
         <PreviewGuestExperience
-          earlyCouponField={earlyCouponField}
           page={previewPage}
           setPage={setPreviewPage}
           phoneChoices={phoneChoices} phoneForm={phoneForm}
@@ -3512,17 +3508,6 @@ function loadSavedBookingFromWebsite() {
     <p>Open your account to see your current reservations.</p>
     <a className="primary-btn" href={window.location.pathname}>Back to my account</a>
   </main>;
-
-  const needsBookingEmail = Boolean(session.user.phone_confirmed_at && !emailVerified);
-  if (needsBookingEmail && (agreementModalOpen || accountPayRoute.startsWith('#account-payment?'))) {
-    return <main className="auth-screen"><div className="auth-card">
-      {checkoutIntent && checkoutSecondsRemaining !== null && <CheckoutHoldTimer secondsRemaining={checkoutSecondsRemaining} expired={checkoutExpired} compact />}
-      <BookingEmail rentalId={currentRental?.id || new URLSearchParams(accountPayRoute.split('?')[1]).get('rental')} onBack={() => {
-        setAgreementModalOpen(false);
-        if (accountPayRoute) { window.history.replaceState({}, '', window.location.pathname + window.location.search); setAccountPayRoute(''); }
-      }} />
-    </div></main>;
-  }
 
   if (accountPayRoute.startsWith('#account-payment?')) {
     const params = new URLSearchParams(accountPayRoute.split('?')[1]);
@@ -3602,7 +3587,7 @@ function loadSavedBookingFromWebsite() {
           insuranceCoverage={insuranceCoverage}
           setInsuranceCoverage={setInsuranceCoverage}
           agreementSigned={agreementSigned}
-          agreementForm={needsBookingEmail ? <BookingEmail rentalId={currentRental?.id} /> : <CheckoutAgreement currentRental={currentRental} agreementText={agreementTextWithDetails} agreementChecked={agreementChecked}
+          agreementForm={<CheckoutAgreement currentRental={currentRental} agreementText={agreementTextWithDetails} agreementChecked={agreementChecked}
             setAgreementChecked={setAgreementChecked} signatureName={signatureName} setSignatureName={setSignatureName}
             signatureImageData={signatureImageData} setSignatureImageData={setSignatureImageData}
             signAgreement={signAgreement} agreementSaving={agreementSaving} agreementError={agreementError} />}
@@ -4006,6 +3991,7 @@ function loadSavedBookingFromWebsite() {
               </section>
             )}
 
+            {paymentPaid && !emailVerified && <BookingEmail rentalId={currentRental?.id} />}
             {paymentPaid && <section className="panel" id="profile">
               <p className="eyebrow">Profile</p>
               <h3>Customer Information</h3>
@@ -4412,6 +4398,13 @@ function TripQuoteSkeleton() {
   </div>;
 }
 
+function goToHostedPayment(value) {
+  const target = new URL(value);
+  if (target.origin !== 'https://checkout.stripe.com') return false;
+  window.location.assign(target.href);
+  return true;
+}
+
 function AccountPaymentPage({type,id,rentalId,email,onBack}) {
   const [request,setRequest] = useState(null);
   const started = useRef(false);
@@ -4424,8 +4417,9 @@ function AccountPaymentPage({type,id,rentalId,email,onBack}) {
       else {url.searchParams.set('billing','1');url.searchParams.set('statement',rentalId);}
       url.searchParams.set('payment','stripe_success');
       const {data,error} = await supabase.functions.invoke('stripe-web-hook',{body:{
-        action:'create_checkout',presentation:'inline',targetType:type,[targetKey]:id,successUrl:url.toString(),
+        action:'create_checkout',...(email ? {presentation:'inline'} : {}),targetType:type,[targetKey]:id,successUrl:url.toString(),
       }});
+      if (!email && !error && data?.url && goToHostedPayment(data.url)) return;
       if (error || !data?.clientSecret) {
         let detail=data?.error;
         try {detail ||= (await error?.context?.clone().json())?.error;} catch {}
@@ -5628,7 +5622,6 @@ function PreviewVehicleGallery({ vehicle, compact = false, badge = '' }) {
 }
 
 function PreviewGuestExperience({
-  earlyCouponField,
   page,
   setPage,
   phoneChoices, phoneForm,
@@ -5743,7 +5736,6 @@ function PreviewGuestExperience({
         <main className="preview-public-signin">
           {checkoutSecondsRemaining !== null && <CheckoutHoldTimer secondsRemaining={checkoutSecondsRemaining} expired={checkoutExpired} compact />}
           {emailForm}
-          {earlyCouponField}
         </main>
       );
     }
@@ -5952,7 +5944,7 @@ function PreviewCheckout({
   const adminManagedBooking = Boolean(adminBookingHandoff?.rental_id);
   const returningAdminPath = adminBookingHandoff?.customer_path === 'returning';
 
-  const inlinePayment = (publicBooking || adminManagedBooking) && !paymentPartiallyPaid && !isBookingFlowTestVehicle(vehicle) && total > 0;
+  const inlinePayment = Boolean(userEmail) && (publicBooking || adminManagedBooking) && !paymentPartiallyPaid && !isBookingFlowTestVehicle(vehicle) && total > 0;
   const [paymentRequest, setPaymentRequest] = useState(null);
   const openingPayment = useRef(false);
   const [paymentPage, setPaymentPage] = useState(() => window.location.hash === '#secure-payment');
@@ -6036,7 +6028,8 @@ function PreviewCheckout({
           <CheckCircle2 size={54} />
           <p className="eyebrow">Booking received</p>
           <h1>Your booking is complete.</h1>
-          <p>Payment is recorded. Your pickup address is below and in your booking confirmation email.</p>
+          <p>Payment is recorded. Your pickup details are below.</p>
+          {!emailVerified && <BookingEmail rentalId={currentRental?.id} />}
           <div className="preview-confirmation-trip">
             <strong>{vehicle?.name || 'Your Rent Me CT vehicle'}</strong>
             <span>{formatRentalDate(reservationForm.pickupDate, reservationForm.pickupTime)}</span>
