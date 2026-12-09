@@ -44,7 +44,7 @@ test('missing, malformed and failed responses never imply availability', async (
 test('the actual picker effect ignores a response from a superseded date window', async () => {
   const source = readFileSync(new URL('./main.jsx', import.meta.url), 'utf8');
   const start = source.indexOf('  const availabilityKey =');
-  const end = source.indexOf('\n  const estimate =', start);
+  const end = source.indexOf('\n\n', source.indexOf('  }, [availabilityKey,', start));
   const pending = [];
   let cleanup;
   let state;
