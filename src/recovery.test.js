@@ -103,3 +103,21 @@ test('customer startup exits a hung session with retry feedback and removes its 
     assert.equal(state.unsubscribed, true);
   } finally { delete globalThis.window; }
 });
+
+test('refreshing the same renter keeps an active enrollment form mounted', () => {
+  const start = source.indexOf('  useEffect(() => {\n    if (session?.user?.id) {\n      // Auth emits USER_UPDATED');
+  assert.notEqual(start, -1);
+  const end = source.indexOf('\n\n  useEffect(', start);
+  const loads = [];
+  const ready = [];
+  for (const id of ['original', 'other']) {
+    vm.runInNewContext(source.slice(start, end), {
+      session: {user: {id}}, profile: {id: 'original'}, portalDataReady: true,
+      useEffect: effect => effect(), setPortalDataReady: value => ready.push(value),
+      loadPortalData: (userId, options) => loads.push([userId, options.silent]),
+      returningFromStripeIdentity: false, returningFromStripePayment: false,
+    });
+  }
+  assert.deepEqual(loads, [['original', true], ['other', false]]);
+  assert.deepEqual(ready, [false]);
+});
