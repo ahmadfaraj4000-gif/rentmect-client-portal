@@ -2645,3 +2645,11 @@ body:has(.customer-menu[open]) { overflow: hidden; }
   outline: none !important;
   box-shadow: none !important;
 }
+
+.identity-phone-page {min-height:100dvh;display:grid;place-items:center;padding:24px;background:#f5f7f5;color:#172821}
+.identity-phone-page section {display:grid;gap:16px;width:min(100%,420px);padding:28px;border:1px solid #dbe4df;border-radius:18px;background:#fff}
+.identity-phone-page section>img {max-width:135px;height:auto;margin-bottom:10px}
+.identity-phone-page section>svg {color:#176a45}
+.identity-phone-page h1,.identity-phone-page p {margin:0}
+.identity-phone-page p {line-height:1.5}
+.identity-phone-page button {min-height:48px}
