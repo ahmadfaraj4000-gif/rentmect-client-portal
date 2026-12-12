@@ -1348,7 +1348,7 @@ function App() {
         // The database release still succeeded even if local cleanup is blocked.
       }
       setWizardOpen(false);
-      notify('Your 25-minute vehicle hold expired. Return to the fleet page to start a new booking.');
+      notify('Your vehicle hold expired. Return to the fleet page to start a new booking.');
     });
   }, [checkoutExpired, session?.user?.id, pendingBookingId, currentRental?.id]);
 function getBookingIdFromUrl() {
@@ -2100,7 +2100,7 @@ function loadSavedBookingFromWebsite() {
 
   async function createReservationIfNeeded() {
     if (checkoutExpired) {
-      notify('Your 25-minute vehicle hold expired. Return to the fleet page to start a new booking.');
+      notify('Your vehicle hold expired. Return to the fleet page to start a new booking.');
       return null;
     }
 
@@ -2222,7 +2222,7 @@ function loadSavedBookingFromWebsite() {
     const rentalData = data;
     if (rentalData.checkout_expires_at) setCheckoutExpiresAt(rentalData.checkout_expires_at);
     if (String(rentalData.status || '').toLowerCase() === 'cancelled') {
-      notify('Your 25-minute vehicle hold expired. Return to the fleet page to start a new booking.');
+      notify('Your vehicle hold expired. Return to the fleet page to start a new booking.');
       return null;
     }
 
@@ -3073,7 +3073,7 @@ function loadSavedBookingFromWebsite() {
     }
     if (!targetExtension && checkoutExpired) {
       setPaymentSaving(false);
-      notify('Your 25-minute vehicle hold expired. Return to the fleet page to start a new booking.');
+      notify('Your vehicle hold expired. Return to the fleet page to start a new booking.');
       return;
     }
 
@@ -6495,7 +6495,7 @@ function CheckoutExpiredScreen({ reservationForm, released = false }) {
         <p className="eyebrow">{released ? 'Vehicle hold released' : 'Vehicle hold expired'}</p>
         <h1>Let’s restart your booking.</h1>
         <p>
-          {released ? 'This reservation no longer holds the vehicle.' : 'The 25-minute checkout hold ended and the vehicle is available to other customers again.'}
+          {released ? 'This reservation no longer holds the vehicle.' : 'The checkout hold ended and the vehicle is available to other customers again.'}
           Your selected dates and times will carry back to the fleet page.
         </p>
         <button
