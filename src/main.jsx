@@ -6887,10 +6887,7 @@ function IdentityVerificationPanel({ desktopIdentity, phoneWait, legalName, birt
         <small>Check both details against your ID, including any middle name or initial.</small>
       </>}
       <div className="identity-verification-actions">
-        {requiresInput && !configurationRequired && desktopIdentity && <>
-          <button type="button" className="primary-btn" onClick={() => onStart('text')} disabled={saving || (waiting && Date.now() - phoneWait.sentAt < 60000)}>{saving ? 'Please wait…' : waiting ? 'Resend verification link' : 'Text me a verification link'}</button>
-          <button type="button" className="secondary-btn" onClick={() => onStart('device')} disabled={saving}>Verify on this computer</button>
-        </>}
+        {requiresInput && !configurationRequired && desktopIdentity && <button type="button" className="primary-btn" onClick={() => onStart('text')} disabled={saving || (waiting && Date.now() - phoneWait.sentAt < 60000)}>{saving ? 'Please wait…' : waiting ? 'Resend verification link' : 'Text me a verification link'}</button>}
         {requiresInput && !configurationRequired && !desktopIdentity && <button type="button" className="primary-btn" onClick={onStart} disabled={saving}>{saving ? 'Opening Stripe...' : identityActionLabel}</button>}
         {!verified && (!desktopIdentity || !requiresInput || waiting || configurationRequired) && <button type="button" className="secondary-btn" onClick={onRefresh} disabled={saving}>{saving ? 'Checking...' : 'Refresh status'}</button>}
       </div>
