@@ -287,7 +287,7 @@ export default function BookingPreviewFleet() {
       ...trip,
       selectedVehicle: selectedVehicle.name,
       selectedVehicleId: selectedVehicle.id,
-      expiresAt: protectedHold?.expires_at || new Date(Date.now() + 25 * 60000).toISOString(),
+      expiresAt: protectedHold?.expires_at || new Date(Date.now() + 60 * 60000).toISOString(),
       status: 'pending',
       source: 'supabase_booking_preview',
     };
