@@ -1176,8 +1176,7 @@ function App() {
           setPreviewCheckoutSection(current => current === 'identity' ? 'documents' : current);
           setWizardStep(current => current === 2 ? 3 : current);
           await loadPortalData(userId, { silent: true });
-        } else if (Date.now() - phoneWait.sentAt > 3600000 || ['canceled','redacted'].includes(data.identity_verification_status)
-            || (data.identity_verification_error_code && data.identity_verification_error_code !== phoneWait.initialError)) {
+        } else if (Date.now() - phoneWait.sentAt > 3600000 || ['canceled','redacted'].includes(data.identity_verification_status)) {
           sessionStorage.removeItem(identityPhoneKey);
           setPhoneWait(null);
         }
@@ -3050,7 +3049,7 @@ function loadSavedBookingFromWebsite() {
         sessionStorage.removeItem('rentmect_identity_phone_started');
         window.location.assign(data.url);
       }
-      return data;
+      return { ...data, errorCode };
     } catch (error) {
       if (returningFromStripeIdentity && retryTransientReturn && isTransientPortalError(error)) {
         window.setTimeout(() => {
