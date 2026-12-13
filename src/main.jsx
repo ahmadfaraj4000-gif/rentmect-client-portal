@@ -1050,7 +1050,11 @@ function App() {
   const checkingPayment = useRef(false);
   async function checkBookingPayment(manual=false) {
     const rentalId=currentRental?.id;
-    if (!rentalId || checkingPayment.current) return;
+    if (!rentalId) return;
+    if (checkingPayment.current) {
+      if (manual) notify('Checking your payment status…');
+      return;
+    }
     checkingPayment.current=true;
     try {
       const {data,error}=await supabase.rpc('my_booking_payment_status',{p_rental_id:rentalId});
@@ -1064,7 +1068,9 @@ function App() {
       if(manual) {
         setAgreementError('');
         notify(data.payment==='paid' ? 'Payment received. No further booking payment is needed.'
+          : bookingRequestId && data.requestId!==bookingRequestId ? 'This payment link has changed or expired. Please request an updated link.'
           : data.pending ? 'Your payment is still open. If you just paid, wait for confirmation.'
+          : data.requestId ? 'Your payment request is available. Review it after finishing the booking steps.'
           : 'No payment is processing. You can continue your booking.');
       }
     } catch {
