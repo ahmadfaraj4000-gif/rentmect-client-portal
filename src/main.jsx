@@ -3502,7 +3502,10 @@ function loadSavedBookingFromWebsite() {
   });
 
   // Billing includes returned rentals even when there is no current booking.
-  const explicitStatement = statementRentalId || rentalCharges.find(c => c.id === linkedChargeId)?.rental_id;
+  const linkedRental = statementRentalId || rentalCharges.find(c => c.id === linkedChargeId)?.rental_id;
+  const explicitStatement = linkedRental && linkedRental===currentRental?.id && bill.combinedBookingCents &&
+    !currentRental.merchant_id && !isTripInProgress(currentRental) && !['completed','cancelled'].includes(currentRental.status)
+    ? null : linkedRental;
   const tripStatement = isTripInProgress(currentRental);
   const billingStatements = explicitStatement ? [explicitStatement] : accountStatementIds(rentals, rentalCharges)
     .sort((a,b)=>Number(b===(billingFocus || currentRental?.id))-Number(a===(billingFocus || currentRental?.id)));
@@ -4158,7 +4161,7 @@ function loadSavedBookingFromWebsite() {
                       {approvedUnpaidExtension && <div className="extension-status-card approved_pending_payment"><strong>{extensionStatusTitle(approvedUnpaidExtension)}</strong>
                       {approvedUnpaidExtension && <p className="extension-status-detail">
                         {currentAccount?.total_balance_due != null && <>Previous unpaid balance: <strong>{money(currentAccount.total_balance_due)}</strong>. {tripChangeLabel}: <strong>{money(approvedUnpaidExtension.extension_total_amount)}</strong>. Total due: <strong>{money(Number(currentAccount.total_balance_due) + Number(approvedUnpaidExtension.extension_total_amount))}</strong>. </>}
-                        Select the {tripChangeLabel.toLowerCase()} in Billing and pay <strong>{money(approvedUnpaidExtension.extension_total_amount)}</strong>{approvedUnpaidExtension.payment_due_at ? ` by ${new Date(approvedUnpaidExtension.payment_due_at).toLocaleString()}` : ''}. The original return remains binding until payment activates this request.
+                        Pay the full balance in Billing, including the {tripChangeLabel.toLowerCase()} of <strong>{money(approvedUnpaidExtension.extension_total_amount)}</strong>{approvedUnpaidExtension.payment_due_at ? ` by ${new Date(approvedUnpaidExtension.payment_due_at).toLocaleString()}` : ''}. The original return remains binding until payment activates this request.
                       </p>}
                       {extensionWorkflowStage === 'payment' && <button className="primary-btn" type="button" onClick={startStripeCheckout} disabled={paymentSaving || extensionInsuranceRequired}>
                         <CreditCard size={18}/> {paymentSaving ? 'Loading payment methods…' : !agreementSigned ? 'Review & sign '+tripChangeLabel.toLowerCase()+' agreement' : 'Review & pay balance'}
@@ -4319,7 +4322,7 @@ function loadSavedBookingFromWebsite() {
                 {currentRentalAdditionalCharges.map((charge) => <div className="invoice-row" key={charge.id}>
                   <span>{charge.name}{charge.description ? ` — ${charge.description}` : ''}<small>Rental {String(charge.rental_id).slice(0, 8).toUpperCase()} • {prettyStatus(charge.status)}</small></span>
                   <strong>{money(['pending', 'failed', 'checkout_open'].includes(charge.status) ? additionalChargeBalance(charge) : charge.total_amount)}{charge.allocation_managed && <small>{money(charge.total_amount)} original · {money(additionalChargeBalance(charge))} remaining</small>}</strong>
-                  {['pending', 'failed', 'checkout_open'].includes(charge.status) && <button className="secondary-btn" type="button" onClick={() => payAdditionalRentalCharge(charge)} disabled={paymentSaving || Boolean(livePayment?.requestId || charge.payment_receipt_id || charge.external_toll_receipt_id || charge.checkout_creation_token)}>{paymentSaving ? 'Opening…' : 'Pay charge'}</button>}
+                  {currentRental?.merchant_id && ['pending', 'failed', 'checkout_open'].includes(charge.status) && <button className="secondary-btn" type="button" onClick={() => payAdditionalRentalCharge(charge)} disabled={paymentSaving || Boolean(livePayment?.requestId || charge.payment_receipt_id || charge.external_toll_receipt_id || charge.checkout_creation_token)}>{paymentSaving ? 'Opening…' : 'Pay charge'}</button>}
                 </div>)}
               </div>
             )}
