@@ -46,6 +46,8 @@ import BookingPreviewFleet from './BookingPreviewFleet';
 import BirthdayInput, { readableBirthday } from './BirthdayInput';
 import FLEET_GALLERY_IMAGES from './fleetGalleryImages';
 import { accountStatementIds, isTripInProgress } from './accountBilling.js';
+import BalancePicker, { PaymentItems } from './BalancePicker.jsx';
+import { selectionTotal } from './balanceSelection.js';
 import BalanceStatement from './BalanceStatement.jsx';
 import { AGREEMENT_TEXT, AGREEMENT_VERSION } from './rentalAgreement';
 import {
@@ -289,6 +291,8 @@ function App() {
   const [confirmedBirthDate, setConfirmedBirthDate] = useState('');
   const [identityCorrectionTarget, setIdentityCorrectionTarget] = useState('');
   const birthDateConfirmed = Boolean(profileForm.date_of_birth && confirmedBirthDate === profileForm.date_of_birth);
+  const [balancePayment,setBalancePayment]=useState(null);
+  const [billingFocus,setBillingFocus]=useState(null);
   const [accountPayRoute,setAccountPayRoute] = useState(() => window.location.hash);
   useEffect(() => {
     const update = () => setAccountPayRoute(window.location.hash);
@@ -638,6 +642,7 @@ function App() {
     if (!session?.user?.id || !portalDataReady) return;
     if (activeTab === 'messages') void loadPortalSection('messages', session.user.id);
     if (activeTab === 'records' || activeTab === 'history') void loadPortalSection('reports', session.user.id);
+    if (activeTab === 'overview') void loadPortalSection('charges',session.user.id);
     if (activeTab === 'payment') {
       void loadPortalSection('billing', session.user.id);
       void loadPortalSection('charges', session.user.id);
@@ -2757,10 +2762,10 @@ function loadSavedBookingFromWebsite() {
       setAgreementModalOpen(false);
       setWizardReminder(null);
       setPreviewCheckoutSection('payment');
-      if (approvedUnpaidExtension && !extensionInsuranceRequired) openAccountPayment('extension',approvedUnpaidExtension.id,rental.id);
+      const reviewExtension = approvedUnpaidExtension && !extensionInsuranceRequired;
       if (wizardOpen) setWizardStep(6);
-      setActiveTab('overview');
-      notify(savedRental.payment_status==='paid' ? 'Agreement signed. Payment already received.' : 'Agreement signed successfully. Review your payment next.', 'success');
+      if (reviewExtension && !rental.merchant_id) reviewBilling(rental.id); else setActiveTab('overview');
+      notify(reviewExtension ? 'Agreement signed. Review the extension and any other charges.' : savedRental.payment_status==='paid' ? 'Agreement signed. Payment already received.' : 'Agreement signed successfully. Review your payment next.', 'success');
       await maybeMarkReadyForPickup(savedRental);
     } catch (error) {
       console.error('Agreement signing failed', error);
@@ -3206,7 +3211,8 @@ function loadSavedBookingFromWebsite() {
 
     if (targetExtension) {
       setPaymentSaving(false);
-      openAccountPayment('extension',targetExtension.id,targetExtension.rental_id);
+      if(currentRental?.merchant_id) openAccountPayment('extension',targetExtension.id,targetExtension.rental_id);
+      else reviewBilling(targetExtension.rental_id);
       return;
     }
     if (!targetExtension && checkoutExpired) {
@@ -3498,10 +3504,20 @@ function loadSavedBookingFromWebsite() {
   // Billing includes returned rentals even when there is no current booking.
   const explicitStatement = statementRentalId || rentalCharges.find(c => c.id === linkedChargeId)?.rental_id;
   const tripStatement = isTripInProgress(currentRental);
-  const billingStatements = explicitStatement ? [explicitStatement] : accountStatementIds(rentals, rentalCharges);
+  const billingStatements = explicitStatement ? [explicitStatement] : accountStatementIds(rentals, rentalCharges)
+    .sort((a,b)=>Number(b===(billingFocus || currentRental?.id))-Number(a===(billingFocus || currentRental?.id)));
   const showBookingBill = !explicitStatement && !tripStatement && Boolean(currentRental || (checkoutIntent && estimate && !estimate.invalid));
   const bookingAmountDue = currentRental ? bill.payment : estimate && !estimate.invalid ? estimate.checkoutTotal + estimate.securityDeposit : null;
+  const pastBalances = rentals.filter(r=>r.status==='completed' && !r.merchant_id && rentalCharges.some(c=>
+    c.rental_id===r.id && ['pending','checkout_open','failed'].includes(c.status) && c.charge_type!=='rental_installment' && additionalChargeBalance(c)>0));
+  function reviewBilling(id) {
+    setBillingFocus(id);
+    setActiveTab('payment');
+    setStatementRevision(v=>v+1);
+    window.scrollTo(0,0);
+  }
   function openStatementCheckout(target,rentalId) {
+    if(target.type==='balance')setBalancePayment({rentalId,items:target.items,staffRequest:target.staffRequest});
     if (target.type === 'rental' && rentalId === currentRental?.id && bill.combinedBookingCents) return resumeReservation(rentalId);
     openAccountPayment(target.type,target.id,rentalId);
   }
@@ -3678,11 +3694,12 @@ function loadSavedBookingFromWebsite() {
   if (accountPayRoute.startsWith('#account-payment?')) {
     const params = new URLSearchParams(accountPayRoute.split('?')[1]);
     return <AccountPaymentPage key={accountPayRoute} type={params.get('type')} id={params.get('id')}
-      rentalId={params.get('rental')} email={userEmail} onBack={() => {
+      staffRequest={params.get('type')==='balance' && balancePayment?.rentalId===params.get('rental') ? balancePayment.staffRequest : null}
+      items={params.get('type')==='balance' && balancePayment?.rentalId===params.get('rental') ? balancePayment.items : null} rentalId={params.get('rental')} email={userEmail} onBack={() => {
         window.history.replaceState({},'',window.location.pathname+window.location.search);
         setAccountPayRoute('');
         if (params.get('type') === 'extension') {setActiveTab('overview');setTripManagerOpen(true);}
-        else setActiveTab('payment');
+        else reviewBilling(params.get('rental'));
       }}/>;
   }
 
@@ -3901,7 +3918,11 @@ function loadSavedBookingFromWebsite() {
               </div>
             </section>
 
-            {bill.items.length > 0 && <section className="panel">
+            {tripStatement && !currentRental.merchant_id && <BalancePicker key={currentRental.id} compact rental={currentRental}
+              client={supabase} revision={statementRevision} onReview={()=>reviewBilling(currentRental.id)}/>}
+            {pastBalances.map(r=><BalancePicker compact key={r.id} rental={r} client={supabase}
+              revision={statementRevision} onReview={()=>reviewBilling(r.id)}/>)}
+            {!tripStatement && bill.items.length > 0 && <section className="panel">
               <BookingExtras bill={bill} summary/>
               <button type="button" className="secondary-btn" onClick={()=>setActiveTab('payment')}>Review billing</button>
             </section>}
@@ -4137,10 +4158,10 @@ function loadSavedBookingFromWebsite() {
                       {approvedUnpaidExtension && <div className="extension-status-card approved_pending_payment"><strong>{extensionStatusTitle(approvedUnpaidExtension)}</strong>
                       {approvedUnpaidExtension && <p className="extension-status-detail">
                         {currentAccount?.total_balance_due != null && <>Previous unpaid balance: <strong>{money(currentAccount.total_balance_due)}</strong>. {tripChangeLabel}: <strong>{money(approvedUnpaidExtension.extension_total_amount)}</strong>. Total due: <strong>{money(Number(currentAccount.total_balance_due) + Number(approvedUnpaidExtension.extension_total_amount))}</strong>. </>}
-                        Pay the {tripChangeLabel.toLowerCase()} amount of <strong>{money(approvedUnpaidExtension.extension_total_amount)}</strong>{approvedUnpaidExtension.payment_due_at ? ` by ${new Date(approvedUnpaidExtension.payment_due_at).toLocaleString()}` : ''}. The original return remains binding until payment activates this request.
+                        Select the {tripChangeLabel.toLowerCase()} in Billing and pay <strong>{money(approvedUnpaidExtension.extension_total_amount)}</strong>{approvedUnpaidExtension.payment_due_at ? ` by ${new Date(approvedUnpaidExtension.payment_due_at).toLocaleString()}` : ''}. The original return remains binding until payment activates this request.
                       </p>}
                       {extensionWorkflowStage === 'payment' && <button className="primary-btn" type="button" onClick={startStripeCheckout} disabled={paymentSaving || extensionInsuranceRequired}>
-                        <CreditCard size={18}/> {paymentSaving ? 'Loading payment methods…' : !agreementSigned ? 'Review & sign '+tripChangeLabel.toLowerCase()+' agreement' : `Pay ${money(approvedUnpaidExtension.extension_total_amount)}`}
+                        <CreditCard size={18}/> {paymentSaving ? 'Loading payment methods…' : !agreementSigned ? 'Review & sign '+tripChangeLabel.toLowerCase()+' agreement' : 'Review & pay balance'}
                       </button>}
                       </div>}
                       {!approvedUnpaidExtension && <p>{extensionWorkflowStage === 'active' ? extensionStatusText(latestExtensionStatus) : 'Once approved, you can pay for the change here.'}</p>}
@@ -4242,7 +4263,13 @@ function loadSavedBookingFromWebsite() {
 
         {activeTab === 'payment' && <>
           {balanceConfirmationFailed && <p className="panel" role="alert">Payment confirmation is unavailable. Refresh the page to check Stripe before paying again. <button type="button" className="secondary-btn" onClick={() => window.location.reload()}>Check payment status</button></p>}
-          {billingStatements.map(id => <BalanceStatement key={id} revision={statementRevision} client={supabase} rentalId={id} rental={rentals.find(r => r.id === id)} checkout={openStatementCheckout} confirming={paymentSaving || balanceConfirmationFailed}/>)}
+          {billingStatements.map(id => {
+            const rental=rentals.find(r=>r.id===id);
+            const props={revision:statementRevision,client:supabase,rental,checkout:openStatementCheckout,confirming:paymentSaving || balanceConfirmationFailed};
+            return (isTripInProgress(rental) || rental?.status==='completed') && !rental.merchant_id
+              ? <BalancePicker key={id} {...props} onExtension={()=>{setActiveTab('overview');setTripManagerOpen(true);}}/>
+              : <BalanceStatement key={id} {...props} rentalId={id}/>;
+          })}
           {!billingStatements.length && !showBookingBill && <section className="panel"><h3>Billing</h3><p>{!portalDataReady || portalHealth.refreshing ? 'Loading your rentals…' : portalHealth.errors.some(e => e.label === 'Rentals') ? 'Your rentals could not be loaded.' : 'There are no rental invoices to display.'}</p><button type="button" className="secondary-btn" onClick={() => loadPortalData(session.user.id, {silent:true})}>Refresh rentals</button></section>}
           {tripStatement && !explicitStatement && approvedUnpaidExtension && <button className="secondary-btn" type="button" onClick={() => { setActiveTab('overview'); setTripManagerOpen(true); }}>Open Approved Extension</button>}
         </>}
@@ -4585,19 +4612,21 @@ function TripQuoteSkeleton() {
   </div>;
 }
 
-function AccountPaymentPage({type,id,rentalId,email,onBack}) {
+function AccountPaymentPage({type,id,rentalId,email,onBack,items,staffRequest}) {
   const [request,setRequest] = useState(null);
   const started = useRef(false);
   function load() {
     async function prepare() {
-      const targetKey = {extension:'extensionRequestId',charge:'chargeId',rental:'rentalId'}[type];
-      if (!targetKey || !id || !rentalId) throw Error('Return to your account to select a payment.');
+      const targetKey = {balance:'rentalId',extension:'extensionRequestId',charge:'chargeId',rental:'rentalId'}[type];
+      if (!targetKey || !id || !rentalId || (type==='balance' && !items?.length)) throw Error('Return to your account to select a payment.');
       const url = new URL(window.location.pathname,window.location.origin);
       if (type === 'extension') url.searchParams.set('extension',id);
       else {url.searchParams.set('billing','1');url.searchParams.set('statement',rentalId);}
       url.searchParams.set('payment','stripe_success');
       const {data,error} = await supabase.functions.invoke('stripe-web-hook',{body:{
-        action:'create_checkout',presentation:'inline',targetType:type,[targetKey]:id,successUrl:url.toString(),
+        action:'create_checkout',presentation:'inline',targetType:type==='balance'?'rental':type,[targetKey]:id,successUrl:url.toString(),
+        bookingRequestId:staffRequest || undefined,
+        balanceItems:staffRequest ? undefined : items?.map(({id,kind,cents})=>({id,kind,cents})),
       }});
       if (error || !data?.clientSecret) {
         let detail=data?.error;
@@ -4605,6 +4634,7 @@ function AccountPaymentPage({type,id,rentalId,email,onBack}) {
         if (data?.noPaymentRequired) {window.location.replace('?billing=1&statement='+encodeURIComponent(rentalId));return;}
         throw Error(detail || 'Payment methods could not be loaded. Please retry.');
       }
+      if(items && data.amountCents!==selectionTotal(items))throw Error('The payment amount changed. Return to Billing to review it.');
       url.searchParams.set('session_id',data.sessionId);
       return {...data,confirmationUrl:url.toString()};
     }
@@ -4612,7 +4642,8 @@ function AccountPaymentPage({type,id,rentalId,email,onBack}) {
   }
   useEffect(()=>{if(!started.current){started.current=true;load();}},[]);
   return <main className="final-payment-page">{request && <BookingCardPayment rentalId={rentalId} request={request} onRetry={load}
-    onBack={onBack} logo={logoUrl} email={email} accountPayment
+    onBack={onBack} logo={logoUrl} email={email} accountPayment amount={items?selectionTotal(items)/100:null}
+    balanceDetails={items?()=> <PaymentItems items={items}/>:undefined}
     title={type==='extension'?'Trip change payment':'Balance payment'}/>}</main>;
 }
 

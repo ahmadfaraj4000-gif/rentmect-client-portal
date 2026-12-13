@@ -1,0 +1,21 @@
+.unified-balance { min-width:0; color:#16372b; font-variant-numeric:tabular-nums; }
+.unified-balance header,.balance-choice,.balance-line { display:flex; gap:12px; align-items:center; justify-content:space-between; }
+.unified-balance header {flex-wrap:wrap}
+.unified-balance header>div {display:grid;gap:4px}
+.unified-balance header strong {font-size:clamp(24px,5vw,32px);line-height:1.15;letter-spacing:-.04em}
+.unified-balance header span,.unified-balance small {font-size:14px;color:#485f56}
+.unified-balance small {display:block;line-height:1.45;margin-top:5px}
+.unified-balance header button {width:auto;min-height:42px}
+.unified-balance.short-balance {background:#eff8f1;border:1px solid #b9d6c3}
+.balance-choice {margin:16px 0 6px;border-top:1px solid #d6e3da;padding-top:8px}
+.balance-choice button {background:transparent;color:#16513a;border:none;text-decoration:underline;font-weight:650;min-height:44px}
+.unified-balance .balance-line {border:1px solid #d6e3da;border-radius:12px;margin:8px 0;padding:14px;cursor:pointer;font-size:15px;}
+.balance-line:has(input:checked) {background:#f3faf5;border-color:#87b398}
+.unified-balance .balance-line input {flex:none;width:20px;height:20px;min-height:0;margin:0;accent-color:#18573c}
+.balance-line span {flex:1;min-width:0;overflow-wrap:anywhere}
+.balance-line b {white-space:nowrap}
+.unified-balance .balance-pay {width:100%;margin-top:16px;white-space:normal}
+.unified-balance details {margin-top:16px;border-top:1px solid #d6e3da;padding-top:12px}
+.unified-balance summary {cursor:pointer;font-weight:650}
+.unified-balance details p {white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65}
+.unified-balance [role=alert] {color:#90271e}
