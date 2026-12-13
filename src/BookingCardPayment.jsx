@@ -41,7 +41,7 @@ export function bookingBillingEmail(rentalId) {
   try { return sessionStorage.getItem('booking-billing-email:' + rentalId) || ''; } catch { return ''; }
 }
 
-export function BookingCardPayment({rentalId, request, onRetry, onBack, logo, email, amount, discountCode, discountAmount, discountInput, setDiscountInput, discountSaving, applyDiscount, accountPayment=false, title="Payment"}) {
+export function BookingCardPayment({balanceDetails, rentalId, request, onRetry, onBack, logo, email, amount, discountCode, discountAmount, discountInput, setDiscountInput, discountSaving, applyDiscount, accountPayment=false, title="Payment"}) {
   const [phase,setPhase] = useState('loading');
   const [error,setError] = useState('');
   const [billingEmail,setBillingEmail] = useState(() => bookingBillingEmail(rentalId));
@@ -118,7 +118,8 @@ export function BookingCardPayment({rentalId, request, onRetry, onBack, logo, em
     </header>
     <h1 ref={heading} tabIndex={-1}>{title}</h1>
     <section className="booking-card-payment secure-payment-screen">
-      <p className="payment-method-total">Total due <strong>{total}</strong></p>
+      {balanceDetails?.(session ? session.amountCents/100 : amount)}
+      <p className="payment-method-total">Payment amount <strong>{total}</strong></p>
       {email ? <p className="receipt-destination"><span>Billing email</span><strong>{email}</strong></p> :
         <label className="receipt-destination"><span>Billing email</span>
           <input ref={emailField} value={billingEmail} onChange={event => setBillingEmail(event.target.value)}

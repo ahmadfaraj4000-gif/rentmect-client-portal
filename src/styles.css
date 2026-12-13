@@ -4132,3 +4132,20 @@ body {
   text-underline-offset: 3px; cursor: pointer;
 }
 .email-code-recovery button:disabled { opacity: .7; cursor: default; text-decoration: none; }
+
+.booking-extras {
+  margin: 12px 0;
+  padding: 14px;
+  border: 1px solid #bfd5c8;
+  background: #f4f9f6;
+  border-radius: 12px;
+  color: #153b2b;
+  font-size: 14px;
+  line-height: 1.45;
+  grid-column: 1 / -1;
+}
+.booking-extras > div { display:flex; justify-content:space-between; gap:12px; padding:4px 0; }
+.booking-extras span { overflow-wrap:anywhere; }
+.booking-extras b { white-space:nowrap; font-variant-numeric:tabular-nums; }
+.booking-extras .booking-full-due { border-top:1px solid #bfd5c8; margin-top:6px; padding-top:10px; font-weight:750; font-size:16px; }
+.booking-extras small { display:block; margin-top:6px; color:#39594b; font-size:13px; }

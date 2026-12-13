@@ -12,3 +12,20 @@ test('customer balances use unpaid remainders and keep deposits and waivers sepa
  assert.equal(additionalChargeBalance({...charge,included_in_initial_payment:true}),0);
  assert.equal(charge.total_amount,26);
 });
+
+import { bookingBalance } from './additionalChargeBalance.js';
+test('booking total includes separate extras exactly once, independent of Stripe request size',()=>{
+ const charge={rental_id:'r',name:'Transportation',status:'pending',total_amount:'32.81'};
+ const rows=[{...charge,id:'a'},{...charge,id:'b',total_amount:'31.91'},
+   ...['paid','waived','cancelled'].map(status=>({...charge,status})),
+   ...['rental_amendment','rental_installment'].map(charge_type=>({...charge,charge_type})),
+   {...charge,included_in_initial_payment:true},{...charge,rental_id:'other'}];
+ for(const [requested,payment] of [[null,448.34],[51306,513.06],[15000,150]]) {
+   const balance=bookingBalance('r',448.34,rows,requested);
+   assert.equal(balance.outstanding,513.06);
+   assert.equal(balance.extras,64.72);
+   assert.deepEqual(balance.items.map(i=>i.id),['a','b']);
+   assert.equal(balance.payment,payment);
+ }
+ assert.equal(bookingBalance('r',0,[{...charge,allocated_payment_cents:1000}]).outstanding,22.81);
+});
