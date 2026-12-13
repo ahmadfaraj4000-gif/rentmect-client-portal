@@ -29,3 +29,13 @@ test('booking total includes separate extras exactly once, independent of Stripe
  }
  assert.equal(bookingBalance('r',0,[{...charge,allocated_payment_cents:1000}]).outstanding,22.81);
 });
+
+test('full booking collects every open remainder once and respects staff-selected amounts',()=>{
+ const charges=[31.91,32.81].map((total_amount,id)=>({id,rental_id:'r',status:'pending',total_amount}));
+ const full=bookingBalance('r',448.34,charges,null,true);
+ assert.equal(full.combinedBookingCents,51306);
+ assert.equal(full.payment,513.06);
+ assert.equal(bookingBalance('r',448.34,charges,18000,true).payment,180);
+ assert.equal(bookingBalance('r',448.34,charges,18000,true).combinedBookingCents,undefined);
+ assert.equal(bookingBalance('r',448.34,[],null,true).combinedBookingCents,undefined);
+});

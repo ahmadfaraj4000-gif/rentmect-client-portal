@@ -1154,7 +1154,10 @@ function App() {
       && !['rental_amendment', 'rental_installment'].includes(charge.charge_type)
   );
   const bill = bookingBalance(currentRental?.id, paymentPaid ? 0 : remainingRentalBalance,
-    currentRentalAdditionalCharges, paymentPaid ? null : livePayment?.amount);
+    currentRentalAdditionalCharges, paymentPaid ? null : livePayment?.amount,
+    !paymentPartiallyPaid && !currentRental?.merchant_id && !livePayment?.requestId &&
+      ['pending','documents_needed','document_review','approved','ready_for_pickup'].includes(currentRental?.status));
+  bill.checking = Boolean(currentRental?.id && !checkedCharges && !currentRental.merchant_id);
   bill.failed = checkedCharges?.failed;
   const checkoutDeadline = checkoutExpiresAt ? new Date(checkoutExpiresAt).getTime() : 0;
   const checkoutSecondsRemaining = checkoutDeadline
@@ -3245,6 +3248,10 @@ function loadSavedBookingFromWebsite() {
       return;
     }
 
+    if (presentation !== 'inline' && bill.combinedBookingCents) {
+      setPaymentSaving(false);
+      return resumeReservation(rental.id);
+    }
     if (presentation !== 'inline' && rental && [rental.rental_total,rental.tax_amount,rental.security_deposit,rental.service_fee_total].some(value=>Number(value)>0)) {
       setPaymentSaving(false);
       openAccountPayment('rental',rental.id,rental.id);
@@ -3271,6 +3278,7 @@ function loadSavedBookingFromWebsite() {
     const checkoutPayload = {
       action:'create_checkout',targetType:'rental',rentalId:rental.id, presentation:'inline',
       bookingRequestId:bookingRequestId || livePayment?.requestId || undefined,
+      combinedBookingCents:bill.combinedBookingCents,
       successUrl:successUrl.toString(),cancelUrl:cancelUrl.toString(),
     };
 
@@ -3284,6 +3292,9 @@ function loadSavedBookingFromWebsite() {
       });
       data = await response.json();
       if (!response.ok || data?.error) throw Error(data?.error || 'Stripe checkout could not be started.');
+      if (bill.combinedBookingCents && data.amountCents !== bill.combinedBookingCents) {
+        throw Error('The payment amount changed. Return to review and refresh your balance.');
+      }
     } catch (error) {
       if (presentation==='inline') throw error;
       notify(error.message || 'Stripe checkout could not be started.');
@@ -3491,6 +3502,7 @@ function loadSavedBookingFromWebsite() {
   const showBookingBill = !explicitStatement && !tripStatement && Boolean(currentRental || (checkoutIntent && estimate && !estimate.invalid));
   const bookingAmountDue = currentRental ? bill.payment : estimate && !estimate.invalid ? estimate.checkoutTotal + estimate.securityDeposit : null;
   function openStatementCheckout(target,rentalId) {
+    if (target.type === 'rental' && rentalId === currentRental?.id && bill.combinedBookingCents) return resumeReservation(rentalId);
     openAccountPayment(target.type,target.id,rentalId);
   }
 
@@ -6125,7 +6137,7 @@ function PreviewCheckout({
   const taxAmount = Number(currentRental?.tax_amount ?? estimate?.taxAmount ?? 0);
   const securityDeposit = Number(currentRental?.security_deposit ?? estimate?.securityDeposit ?? 0);
   const total = rentalTotal + serviceFeeTotal + taxAmount + securityDeposit;
-  const amountDue = recovery.requestedAmount ?? (paymentPartiallyPaid ? Number(remainingRentalBalance || 0) : total);
+  const amountDue = recovery.requestedAmount ?? (bill.combinedBookingCents ? bill.payment : paymentPartiallyPaid ? Number(remainingRentalBalance || 0) : total);
   const depositWaived = Boolean(currentRental?.discount_waives_security_deposit);
   const correctingIdentity = Boolean(identityCorrectionTarget);
   const showCorrectionName = ['full_name', 'identity_details'].includes(identityCorrectionTarget);
@@ -6133,7 +6145,7 @@ function PreviewCheckout({
   const adminManagedBooking = Boolean(adminBookingHandoff?.rental_id);
   const returningAdminPath = adminBookingHandoff?.customer_path === 'returning';
 
-  const inlinePayment = Boolean(recovery.requestedAmount) || (publicBooking || adminManagedBooking) && !paymentPartiallyPaid && !isBookingFlowTestVehicle(vehicle) && total > 0;
+  const inlinePayment = Boolean(recovery.requestedAmount || bill.combinedBookingCents) || (publicBooking || adminManagedBooking) && !paymentPartiallyPaid && !isBookingFlowTestVehicle(vehicle) && total > 0;
   const [paymentRequest, setPaymentRequest] = useState(null);
   const openingPayment = useRef(false);
   const [paymentPage, setPaymentPage] = useState(() => window.location.hash === '#secure-payment');
@@ -6147,12 +6159,15 @@ function PreviewCheckout({
     setPaymentPage(false);
     setActiveSection('payment');
   }
-  const paymentKey = [currentRental?.id,total,currentRental?.discount_code,linkId || livePayment?.requestId].join(':');
+  // The reservation we just created becomes a pending payment on the next poll.
+  // Keep the mounted card fields when that same full amount is confirmed.
+  const paymentKey = [currentRental?.id,total,currentRental?.discount_code,linkId ||
+    (bill.items.length && bill.payment === bill.outstanding ? 'full-'+bill.outstanding : livePayment?.requestId)].join(':');
   useEffect(() => {
     if (inlinePayment && (identityVerified || agreementSigned)) preloadStripe();
   }, [inlinePayment, identityVerified, agreementSigned]);
   function openPayment() {
-    if (!recovery.canPay || paymentSaving || openingPayment.current) return;
+    if (!recovery.canPay || bill.checking || bill.failed || paymentSaving || openingPayment.current) return;
     openingPayment.current = true;
     if (window.location.hash !== '#secure-payment') window.location.hash = 'secure-payment';
     setPaymentPage(true);
@@ -6169,7 +6184,7 @@ function PreviewCheckout({
     else if (paymentPage && !paymentRequest && inlinePayment && documentsComplete && contactStepCompleted &&
       identityVerified && agreementSigned && !checkoutExpired && !paymentPaid && currentRental?.id) openPayment();
   }, [paymentPage, paymentRequest, inlinePayment, documentsComplete, contactStepCompleted, identityVerified,
-    agreementSigned, checkoutExpired, paymentPaid, paymentKey, currentRental?.id, recovery.canPay]);
+    agreementSigned, checkoutExpired, paymentPaid, paymentKey, currentRental?.id, recovery.canPay, bill.checking, bill.failed]);
 
   const previousDocumentsComplete = useRef(false);
   useEffect(() => {
@@ -6262,7 +6277,7 @@ function PreviewCheckout({
   if (recovery.canPay && paymentPage && paymentRequest?.key === paymentKey && inlinePayment) {
     return <main className="final-payment-page">
       <BookingCardPayment rentalId={currentRental.id} request={paymentRequest.result} onRetry={openPayment} onBack={backToReview}
-        balanceDetails={amount => <BookingExtras bill={{...bill,payment:amount}}/>} logo={logoUrl} email={userEmail} amount={amountDue} discountCode={currentRental?.discount_code}
+        combined={Boolean(bill.items.length && bill.payment === bill.outstanding)} balanceDetails={amount => <BookingExtras bill={{...bill,payment:amount}}/>} logo={logoUrl} email={userEmail} amount={amountDue} discountCode={currentRental?.discount_code}
         discountAmount={currentRental?.discount_amount} discountInput={discountInput} setDiscountInput={setDiscountInput}
         discountSaving={discountSaving} applyDiscount={applyCustomerDiscount}/>
     </main>;
@@ -6380,6 +6395,7 @@ function PreviewCheckout({
           <PreviewCheckoutSection sectionKey="payment" number="5" title="Payment" summary={bill.items.length ? 'Total outstanding '+money(bill.outstanding) : paymentPaid ? 'Payment complete' : recovery.requestedAmount ? `Requested payment ${money(amountDue)}` : paymentPartiallyPaid ? `Remaining balance ${money(amountDue)}` : `Due today ${money(total)}`} completed={paymentPaid} open={activeSection === 'payment'} onOpen={() => setActiveSection('payment')}>
             <BookingExtras bill={bill}/>
             {paymentPaid ? <p>Rental payment received.</p>
+              : bill.checking || bill.failed ? <p>{bill.failed ? 'Refresh your balance before paying.' : 'Checking your balance…'}</p>
               : !recovery.canPay ? <p>{recovery.message || 'Finish the earlier steps before paying.'}</p>
               : recovery.requestedAmount ? <button type="button" className="preview-primary-button" disabled={paymentSaving || checkoutExpired} onClick={openPayment}>Review requested payment · {money(amountDue)}</button>
               : <>

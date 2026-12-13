@@ -41,7 +41,7 @@ export function bookingBillingEmail(rentalId) {
   try { return sessionStorage.getItem('booking-billing-email:' + rentalId) || ''; } catch { return ''; }
 }
 
-export function BookingCardPayment({balanceDetails, rentalId, request, onRetry, onBack, logo, email, amount, discountCode, discountAmount, discountInput, setDiscountInput, discountSaving, applyDiscount, accountPayment=false, title="Payment"}) {
+export function BookingCardPayment({combined=false, balanceDetails, rentalId, request, onRetry, onBack, logo, email, amount, discountCode, discountAmount, discountInput, setDiscountInput, discountSaving, applyDiscount, accountPayment=false, title="Payment"}) {
   const [phase,setPhase] = useState('loading');
   const [error,setError] = useState('');
   const [billingEmail,setBillingEmail] = useState(() => bookingBillingEmail(rentalId));
@@ -125,7 +125,7 @@ export function BookingCardPayment({balanceDetails, rentalId, request, onRetry, 
           <input ref={emailField} value={billingEmail} onChange={event => setBillingEmail(event.target.value)}
             type="email" autoComplete="email" maxLength={254} required readOnly={phase==='confirming'}/>
         </label>}
-      {!accountPayment && (discountCode ? <p className="payment-discount-result"><span>{discountCode} applied</span><strong>−{dollars.format(discountAmount)}</strong></p> :
+      {!accountPayment && !combined && (discountCode ? <p className="payment-discount-result"><span>{discountCode} applied</span><strong>−{dollars.format(discountAmount)}</strong></p> :
         <form className="final-discount" onSubmit={async event => {
           event.preventDefault();
           if (phase !== 'ready' || discountSaving || !discountInput.trim()) return;
@@ -144,7 +144,7 @@ export function BookingCardPayment({balanceDetails, rentalId, request, onRetry, 
       <div ref={host} className="booking-card-host" data-ready={phase==='ready' || phase==='confirming'}/>
       {error && <p role="alert">{error}</p>}
       {phase==='failed' ? <button type="button" className="preview-secondary-button" onClick={onRetry}>Retry payment methods</button> :
-        <button type="button" className="preview-primary-button preview-pay-button" disabled={phase!=='ready' || !complete || discountSaving || Boolean(discountInput?.trim() && !discountCode)} onClick={pay}>
+        <button type="button" className="preview-primary-button preview-pay-button" disabled={phase!=='ready' || !complete || discountSaving || Boolean(!combined && discountInput?.trim() && !discountCode)} onClick={pay}>
           <LockKeyhole size={17}/>{phase==='confirming' ? 'Confirming payment…' : 'Pay '+total+(accountPayment?'':' & book trip')}
         </button>}
     </section>
