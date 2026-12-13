@@ -4319,7 +4319,7 @@ function loadSavedBookingFromWebsite() {
                 {currentRentalAdditionalCharges.map((charge) => <div className="invoice-row" key={charge.id}>
                   <span>{charge.name}{charge.description ? ` — ${charge.description}` : ''}<small>Rental {String(charge.rental_id).slice(0, 8).toUpperCase()} • {prettyStatus(charge.status)}</small></span>
                   <strong>{money(['pending', 'failed', 'checkout_open'].includes(charge.status) ? additionalChargeBalance(charge) : charge.total_amount)}{charge.allocation_managed && <small>{money(charge.total_amount)} original · {money(additionalChargeBalance(charge))} remaining</small>}</strong>
-                  {['pending', 'failed', 'checkout_open'].includes(charge.status) && <button className="secondary-btn" type="button" onClick={() => payAdditionalRentalCharge(charge)} disabled={paymentSaving || Boolean(livePayment?.requestId || charge.payment_receipt_id || charge.external_toll_receipt_id || charge.checkout_creation_token)}>{paymentSaving ? 'Opening…' : 'Pay charge'}</button>}
+                  {currentRental?.merchant_id && ['pending', 'failed', 'checkout_open'].includes(charge.status) && <button className="secondary-btn" type="button" onClick={() => payAdditionalRentalCharge(charge)} disabled={paymentSaving || Boolean(livePayment?.requestId || charge.payment_receipt_id || charge.external_toll_receipt_id || charge.checkout_creation_token)}>{paymentSaving ? 'Opening…' : 'Pay charge'}</button>}
                 </div>)}
               </div>
             )}
