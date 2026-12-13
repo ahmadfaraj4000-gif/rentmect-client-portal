@@ -45,7 +45,8 @@ export default function BalanceStatement({ client, rentalId, rental, checkout, r
       <details open={Number(statement.due) > 0}><summary>Itemized statement</summary>
         <pre style={{whiteSpace:'pre-wrap', overflowWrap:'anywhere', fontFamily:'inherit'}}>{statement.statement.replace(/^Rental sales tax:/m, 'Rental sales tax'+taxRateSuffix(rental?.contract_sales_tax_rate)+':')}</pre>
       </details>
-      {statement.targets.filter(target => Number(target.amount) >= 0.50).map(target => <button className="primary-btn" type="button" key={target.id} disabled={busy || confirming} onClick={() => review(target)}>Pay {target.label} · {currency.format(target.amount)}</button>)}
+      {!rental?.merchant_id && statement.targets.length>1 && <p>Contact Rent Me CT to settle this balance in full.</p>}
+      {statement.targets.filter(target => Number(target.amount) >= 0.50 && (rental?.merchant_id || Number(target.amount)===Number(statement.due))).map(target => <button className="primary-btn" type="button" key={target.id} disabled={busy || confirming} onClick={() => review(target)}>{rental?.merchant_id?'Pay '+target.label:'Pay full balance'} · {currency.format(target.amount)}</button>)}
       {statement.targets.some(target => Number(target.amount) > 0 && Number(target.amount) < 0.50) && <p>For an item under $0.50, contact Rent Me CT to settle it.</p>}
     </>}
     {error && <p role="alert">{error}</p>}

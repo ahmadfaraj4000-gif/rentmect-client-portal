@@ -1,17 +1,17 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {CreditCard, RefreshCw} from 'lucide-react';
-import {eligible, itemKey, reviewSelection, selectionTotal, validateBalance} from './balanceSelection.js';
+import {eligible, itemKey, reviewFullBalance, validateBalance} from './balanceSelection.js';
 import './balance-picker.css';
 
 const money=cents=>(cents/100).toLocaleString('en-US',{style:'currency',currency:'USD'});
 export function PaymentItems({items}) {
-  return <section className="booking-extras" aria-label="Selected items">
+  return <section className="booking-extras" aria-label="Payment breakdown">
     {items.map(i=><div key={itemKey(i)}><span>{i.label}</span><b>{money(i.cents)}</b></div>)}
   </section>;
 }
 
 export default function BalancePicker({client,rental,revision,checkout,confirming,compact=false,onReview,onExtension}) {
-  const [bill,setBill]=useState(null), [selected,setSelected]=useState(null);
+  const [bill,setBill]=useState(null);
   const [error,setError]=useState(''), [busy,setBusy]=useState(false);
   const guard=useRef(false);
   const read=useCallback(async()=>{
@@ -36,10 +36,8 @@ export default function BalancePicker({client,rental,revision,checkout,confirmin
     return ()=>{active=false; clearInterval(timer);window.removeEventListener('focus',load);};
   },[read,revision,confirming,compact,rental.updated_at]);
   const items=bill?.items||[];
-  const all=items.filter(eligible).map(itemKey);
-  const keys=selected || (bill?.selection?.map(itemKey) ?? all);
-  const chosen=items.filter(i=>keys.includes(itemKey(i)) && eligible(i));
-  const amount=selectionTotal(chosen);
+  const amount=bill?.dueCents || 0;
+  const ready=items.every(eligible);
   async function review(pay){
     if(guard.current || confirming)return;
     guard.current=true;setBusy(true);setError('');
@@ -51,9 +49,8 @@ export default function BalancePicker({client,rental,revision,checkout,confirmin
           throw Error('The payment request changed. Review your balance.');
         checkout({type:'balance',id:rental.id,staffRequest:bill.staffRequest.id,
           items:[{...bill.staffRequest,kind:'request',label:'Requested payment'}]},rental.id);
-      } else if(pay)checkout({type:'balance',id:rental.id,items:reviewSelection(bill,fresh,keys)},rental.id);
-      else setSelected(null);
-    } catch(e){setError(e.message);setSelected(null);}
+      } else if(pay)checkout({type:'balance',id:rental.id,items:reviewFullBalance(bill,fresh)},rental.id);
+    } catch(e){setError(e.message);}
     finally{guard.current=false;setBusy(false);}
   }
   if(compact && !bill?.dueCents)return null;
@@ -72,25 +69,19 @@ export default function BalancePicker({client,rental,revision,checkout,confirmin
         Resume requested payment · {money(bill.staffRequest.cents)}</button>}
       {bill.locked && !bill.staffRequest && <p role="status">A payment is already in progress. Check its status before starting another payment.</p>}
       {!!items.length && !bill.locked && <>
-        <div className="balance-choice"><strong>Choose what to pay</strong>
-          <button type="button" disabled={locked} onClick={()=>setSelected(chosen.length===all.length?[]:all)}>{chosen.length===all.length?'Clear selection':'Select all'}</button>
-        </div>
-        {items.map(i=><React.Fragment key={itemKey(i)}>
-          <label className="balance-line">
-            <input type="checkbox" checked={chosen.includes(i)} disabled={locked || !eligible(i)}
-              onChange={e=>setSelected(e.target.checked ? [...keys,itemKey(i)] : keys.filter(k=>k!==itemKey(i)))}/>
+        <div className="balance-choice"><strong>Payment breakdown</strong></div>
+        {items.map(i=><div className="balance-line" key={itemKey(i)}>
             <span>{i.label}{i.deadline && <small>Due by {new Date(i.deadline).toLocaleString('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})} ET</small>}</span>
             <b>{money(i.cents)}</b>
-          </label>
-          {!eligible(i) && <button type="button" className="secondary-btn" onClick={onExtension}>Review extension requirements</button>}
-        </React.Fragment>)}
+        </div>
+        )}
+        {!ready && <button type="button" className="secondary-btn" onClick={onExtension}>Review extension requirements</button>}
         {items.some(i=>i.kind==='extension') && <small>Your return date changes only after the extension payment is confirmed.</small>}
-        {bill.selection && <small>A checkout is open. Continuing with a new selection replaces its unpaid payment link.</small>}
-        <button type="button" className="primary-btn balance-pay" disabled={locked || amount<50 || keys.length!==chosen.length} onClick={()=>review(true)}>
-          <CreditCard size={18}/>{busy?'Checking balance…':amount===bill.dueCents?'Pay full balance':'Pay selected'} · {money(amount)}
+        {bill.selection && <small>Continue to review the full balance before paying.</small>}
+        <button type="button" className="primary-btn balance-pay" disabled={locked || amount<50 || !ready} onClick={()=>review(true)}>
+          <CreditCard size={18}/>{busy?'Checking balance…':'Pay full balance'} · {money(amount)}
         </button>
-        {amount>0 && amount<50 && <small>Select at least $0.50 or contact Rent Me CT.</small>}
-        {amount<bill.dueCents && <small>Remaining after payment · {money(bill.dueCents-amount)}</small>}
+        {amount>0 && amount<50 && <small>Contact Rent Me CT for balances under $0.50.</small>}
       </>}
       <details open={bill.locked}><summary>Rental statement</summary><p>{bill.statement}</p></details>
     </>}
