@@ -3502,7 +3502,10 @@ function loadSavedBookingFromWebsite() {
   });
 
   // Billing includes returned rentals even when there is no current booking.
-  const explicitStatement = statementRentalId || rentalCharges.find(c => c.id === linkedChargeId)?.rental_id;
+  const linkedRental = statementRentalId || rentalCharges.find(c => c.id === linkedChargeId)?.rental_id;
+  const explicitStatement = linkedRental && linkedRental===currentRental?.id && bill.combinedBookingCents &&
+    !currentRental.merchant_id && !isTripInProgress(currentRental) && !['completed','cancelled'].includes(currentRental.status)
+    ? null : linkedRental;
   const tripStatement = isTripInProgress(currentRental);
   const billingStatements = explicitStatement ? [explicitStatement] : accountStatementIds(rentals, rentalCharges)
     .sort((a,b)=>Number(b===(billingFocus || currentRental?.id))-Number(a===(billingFocus || currentRental?.id)));
