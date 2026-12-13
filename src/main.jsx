@@ -1,3 +1,4 @@
+import { bookingRecovery } from './bookingRecovery.js';
 import { isDesktopIdentityDevice, identityPhoneRequest } from './identityPhone.js';
 import { BookingEmail, PhoneAccess, PhoneChoices, PhoneEnrollment } from './PhoneAccess.jsx';
 import { usLoginPhone } from './phoneAccess.js';
@@ -129,6 +130,7 @@ function App() {
   const initialUrlParams = new URLSearchParams(window.location.search);
   const previewRoute = initialUrlParams.get('preview') || '';
   const adminBookingToken = initialUrlParams.get('adminBooking') || '';
+  const bookingRequestId = initialUrlParams.get('bookingRequest') || '';
   const resumeRentalId = initialUrlParams.get('resumeRental') || '';
   const guidedAdminRentalId = initialUrlParams.get('adminRental') || '';
   const merchantDocumentsRoute = initialUrlParams.get('merchantDocuments') === '1' && Boolean(guidedAdminRentalId);
@@ -1043,6 +1045,41 @@ function App() {
   }, [currentRental?.id, currentRental?.agreement_signed, currentRental?.agreement_version, currentRental?.return_date, currentRental?.return_time]);
 
   const paymentPaid = currentRental?.payment_status === 'paid';
+  const [paymentCheck,setPaymentCheck] = useState(null);
+  const livePayment = paymentCheck?.rentalId === currentRental?.id ? paymentCheck?.data : null;
+  const checkingPayment = useRef(false);
+  async function checkBookingPayment(manual=false) {
+    const rentalId=currentRental?.id;
+    if (!rentalId || checkingPayment.current) return;
+    checkingPayment.current=true;
+    try {
+      const {data,error}=await supabase.rpc('my_booking_payment_status',{p_rental_id:rentalId});
+      if(error || !data) throw new Error();
+      if(data.payment!==currentRental.payment_status || Boolean(data.signed)!==agreementSigned) {
+        const result=await supabase.from('rentals').select('*, vehicles(*)').eq('id',rentalId).single();
+        if(result.error || !result.data) throw new Error();
+        setRentals(rows=>rows.map(row=>row.id===rentalId ? {...row,...result.data} : row));
+      }
+      setPaymentCheck({rentalId,data});
+      if(manual) {
+        setAgreementError('');
+        notify(data.payment==='paid' ? 'Payment received. No further booking payment is needed.'
+          : data.pending ? 'Your payment is still open. If you just paid, wait for confirmation.'
+          : 'No payment is processing. You can continue your booking.');
+      }
+    } catch {
+      if(manual) notify('Unable to confirm payment. Please check again before paying.','error');
+    } finally { checkingPayment.current=false; }
+  }
+  useEffect(()=>{
+    if(!currentRental?.id || !portalDataReady || paymentPaid || !(bookingPreviewCheckoutMode || agreementModalOpen || wizardOpen)) return;
+    const refresh=()=>{ if(!document.hidden) void checkBookingPayment(); };
+    refresh();
+    const timer=window.setInterval(refresh,10000);
+    window.addEventListener('focus',refresh);
+    return ()=>{window.clearInterval(timer);window.removeEventListener('focus',refresh);};
+  },[currentRental?.id,portalDataReady,paymentPaid,agreementSigned,bookingPreviewCheckoutMode,agreementModalOpen,wizardOpen]);
+
   const paymentPartiallyPaid = ['partially_paid', 'partial'].includes(String(currentRental?.payment_status || '').toLowerCase());
   const [accountSnapshot, setAccountSnapshot] = useState(null);
   useEffect(() => {
@@ -1282,7 +1319,7 @@ function App() {
     url.searchParams.delete('payment');
     url.searchParams.delete('extension');
     window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
-    setPreviewCheckoutSection('payment');
+    if (!paymentPaid || agreementSigned) setPreviewCheckoutSection('payment');
     setActiveTab('overview');
     if (extensionPaymentReturnId) setTripManagerOpen(true);
 
@@ -1320,7 +1357,7 @@ function App() {
     }
 
     if (paymentPaid) {
-      notify('Payment confirmed successfully. Your booking is sealed.', 'success');
+      notify(allGuidedStepsComplete ? 'Payment confirmed. Your booking is complete.' : 'Payment received. Please finish the remaining booking steps.', 'success');
       return undefined;
     }
 
@@ -1355,7 +1392,7 @@ function App() {
     if (!paymentPaid) return;
     paymentReturnPendingRef.current = null;
     setWizardOpen(false);
-    notify('Payment confirmed successfully. Your booking is sealed.', 'success');
+    notify(allGuidedStepsComplete ? 'Payment confirmed. Your booking is complete.' : 'Payment received. Please finish the remaining booking steps.', 'success');
   }, [paymentPaid, extensionRequests]);
 
   useEffect(() => {
@@ -2687,11 +2724,12 @@ function loadSavedBookingFromWebsite() {
       if (approvedUnpaidExtension && !extensionInsuranceRequired) openAccountPayment('extension',approvedUnpaidExtension.id,rental.id);
       if (wizardOpen) setWizardStep(6);
       setActiveTab('overview');
-      notify('Agreement signed successfully. Payment is the final step.', 'success');
+      notify(savedRental.payment_status==='paid' ? 'Agreement signed. Payment already received.' : 'Agreement signed successfully. Review your payment next.', 'success');
       await maybeMarkReadyForPickup(savedRental);
     } catch (error) {
       console.error('Agreement signing failed', error);
       const message = customerSafeMessage(error?.message || 'The agreement could not be signed. Please try again.');
+      void checkBookingPayment();
       setAgreementError(message);
       notify(message, 'error');
     } finally {
@@ -2962,7 +3000,7 @@ function loadSavedBookingFromWebsite() {
       notify('Your reservation is complete.');
       return;
     }
-    if (currentRental && !paymentPaid && !currentRental.merchant_id) return resumeReservation();
+    if (currentRental && (!paymentPaid || !allGuidedStepsComplete) && !currentRental.merchant_id && !approvedUnpaidExtension) return resumeReservation();
     if (session?.user?.id && (!currentRental || getNextGuidedStep() === 1)) {
       void loadPortalSection('inventory', session.user.id, { force: inventoryStatus === 'error' });
     }
@@ -3004,7 +3042,7 @@ function loadSavedBookingFromWebsite() {
       returnUrl.searchParams.set('identity', 'return');
       if (bookingPreviewCheckoutMode) {
         returnUrl.searchParams.set('preview', '1');
-        for (const key of ['booking', 'source', 'adminRental', 'adminPath', 'resumeRental']) {
+        for (const key of ['booking', 'source', 'adminRental', 'adminPath', 'resumeRental', 'bookingRequest']) {
           const value = initialUrlParams.get(key);
           if (value) returnUrl.searchParams.set(key, value);
         }
@@ -3117,6 +3155,7 @@ function loadSavedBookingFromWebsite() {
     const targetExtension = approvedUnpaidExtension;
     let rental = currentRental;
 
+    if (!targetExtension && paymentPaid) { setPaymentSaving(false); return; }
     if (targetExtension && !agreementSigned) {
       setPaymentSaving(false);
       setAgreementModalOpen(true);
@@ -3198,6 +3237,7 @@ function loadSavedBookingFromWebsite() {
     cancelUrl.searchParams.set('payment', 'stripe_cancelled');
     const checkoutPayload = {
       action:'create_checkout',targetType:'rental',rentalId:rental.id, presentation:'inline',
+      bookingRequestId:bookingRequestId || livePayment?.requestId || undefined,
       successUrl:successUrl.toString(),cancelUrl:cancelUrl.toString(),
     };
 
@@ -3675,9 +3715,12 @@ function loadSavedBookingFromWebsite() {
           agreementForm={<CheckoutAgreement currentRental={currentRental} agreementText={agreementTextWithDetails} agreementChecked={agreementChecked}
             setAgreementChecked={setAgreementChecked} signatureName={signatureName} setSignatureName={setSignatureName}
             signatureImageData={signatureImageData} setSignatureImageData={setSignatureImageData}
-            signAgreement={signAgreement} agreementSaving={agreementSaving} agreementError={agreementError} />}
+            signAgreement={signAgreement} agreementSaving={agreementSaving} checkPayment={()=>checkBookingPayment(true)} agreementError={agreementError} />}
           openAgreement={() => setAgreementModalOpen(true)}
           paymentPaid={paymentPaid}
+          livePayment={livePayment}
+          linkId={bookingRequestId}
+          checkPayment={()=>checkBookingPayment(true)}
           paymentPartiallyPaid={paymentPartiallyPaid}
           remainingRentalBalance={remainingRentalBalance}
           netRentalPaid={netRentalPaid}
@@ -3721,7 +3764,7 @@ function loadSavedBookingFromWebsite() {
               setSignatureImageData={setSignatureImageData}
               signAgreement={signAgreement}
               agreementSaving={agreementSaving}
-              agreementError={agreementError}
+              checkPayment={()=>checkBookingPayment(true)} agreementError={agreementError}
               currentRental={currentRental}
               onClose={() => setAgreementModalOpen(false)}
             />
@@ -3759,7 +3802,7 @@ function loadSavedBookingFromWebsite() {
         </header>
         <div className="customer-greeting">
           <div><p className="eyebrow">Welcome back</p><h1>{clientFirstName}</h1></div>
-          {!paymentPaid && <button className="primary-btn" onClick={beginWizard}>
+          {(!paymentPaid || (!allGuidedStepsComplete && !approvedUnpaidExtension && currentRental?.status==='documents_needed')) && <button className="primary-btn" onClick={beginWizard}>
             {currentRental ? 'Resume Reservation' : 'Create Reservation'}
           </button>}
         </div>
@@ -4304,7 +4347,7 @@ function loadSavedBookingFromWebsite() {
             setSignatureImageData={setSignatureImageData}
             signAgreement={signAgreement}
             agreementSaving={agreementSaving}
-            agreementError={agreementError}
+            checkPayment={()=>checkBookingPayment(true)} agreementError={agreementError}
             currentRental={currentRental}
             onClose={() => setAgreementModalOpen(false)}
           />
@@ -5070,7 +5113,7 @@ function PreviousAgreementSignature({ currentRental, disabled, onUse }) {
 }
 
 function CheckoutAgreement({ currentRental, agreementText, agreementChecked, setAgreementChecked, signatureName,
-  setSignatureName, signatureImageData, setSignatureImageData, signAgreement, agreementSaving, agreementError }) {
+  setSignatureName, signatureImageData, setSignatureImageData, signAgreement, agreementSaving, checkPayment, agreementError }) {
   return <form className="checkout-agreement" onSubmit={(event) => {
     event.preventDefault();
     if (signatureName.trim()) void signAgreement(signatureImageData || typedSignatureImage(signatureName));
@@ -5094,6 +5137,7 @@ function CheckoutAgreement({ currentRental, agreementText, agreementChecked, set
         onChange={(event) => setAgreementChecked(event.target.checked)} />
         <span>I have read and agree to the rental agreement and consent to sign electronically using the name above or my drawn signature.</span>
       </label>
+      {agreementError && <button type="button" className="preview-secondary-button" onClick={checkPayment}>Check payment status</button>}
       {agreementError && <p className="agreement-signing-error" role="alert">{agreementError}</p>}
       <button type="submit" className="preview-primary-button"><FileSignature size={18} />
         {agreementSaving ? 'Saving signed agreement…' : 'Agree & sign'}
@@ -5105,7 +5149,7 @@ function CheckoutAgreement({ currentRental, agreementText, agreementChecked, set
 function AgreementModal({
   agreementText, agreementChecked, agreementSigned, setAgreementChecked,
   signatureName, setSignatureName, signatureImageData, setSignatureImageData,
-  signAgreement, agreementSaving, agreementError, currentRental, onClose,
+  signAgreement, agreementSaving, checkPayment, agreementError, currentRental, onClose,
 }) {
   const dialogRef = useDialogFocus(() => { if (!agreementSaving) onClose(); });
   const scrollRef = useRef(null);
@@ -5190,6 +5234,7 @@ function AgreementModal({
         <p className={`agreement-signing-feedback ${ready ? 'complete' : ''}`} role="status" aria-live="polite">
           {agreementSaving ? 'Saving your signed agreement. Please keep this window open…' : ready ? 'Signature ready. Step 3: Press “Agree, sign & continue” to save it.' : signatureImageData ? 'Signature added. Complete the acknowledgment and your legal name to continue.' : 'Your signature has not been saved yet. Add it above, then complete step 3.'}
         </p>
+        {agreementError && <button type="button" className="secondary-btn" onClick={checkPayment}>Check payment status</button>}
         {(validationError || agreementError) && <p className="agreement-signing-error" role="alert">{validationError || agreementError}</p>}
       </div>}
       {alreadySigned && !currentRental.agreement_version?.startsWith('paper:') && <p className="agreement-review-status complete">{displayedAgreement.startsWith('APPROVED EXTENSION ADDENDUM') ? 'The approved return appears in the extension addendum. The signature date is the original signing date.' : 'This is the exact signed agreement stored with your rental.'}</p>}
@@ -5478,6 +5523,7 @@ function isVerifiedActiveRentalPhoneLock(error) {
 function customerSafeMessage(message, fallback = 'Something went wrong. Please try again.') {
   const text = String(message || '').trim();
   if (!text) return fallback;
+  if (/external payment is being recorded|resume or cancel the pending payment/i.test(text)) return 'We’re checking your payment. Check payment status and try signing again. Please don’t pay twice.';
   if (
     /(?:insert|update|delete|select)\s+(?:on|from|into)\s+table|foreign key|constraint|violates|duplicate key|relation\s+["']|column\s+["']|schema cache|sqlstate|pgrst\d+|row-level security|permission denied for (?:table|schema|function)|null value in column|syntax error at or near|sensitive verification results|restricted api key|access-verification-results|stripe\.com\/docs\/identity/i.test(text)
   ) {
@@ -5997,7 +6043,7 @@ function PreviewCheckout({
   agreementSigned,
   agreementForm,
   openAgreement,
-  paymentPaid,
+  paymentPaid, livePayment, linkId, checkPayment,
   paymentPartiallyPaid,
   remainingRentalBalance,
   netRentalPaid,
@@ -6016,13 +6062,16 @@ function PreviewCheckout({
   adminBookingHandoff = null,
 }) {
   const documentsComplete = licenseUploaded && insuranceUploaded;
+  const recovery=bookingRecovery({paid:paymentPaid,contact:contactStepCompleted,identity:identityVerified,
+    documents:documentsComplete,signed:agreementSigned,status:livePayment,linkId});
+  const bookingComplete=recovery.next==='complete';
   const completedCount = [contactStepCompleted, identityVerified, documentsComplete, agreementSigned, paymentPaid].filter(Boolean).length;
   const rentalTotal = Number(currentRental?.rental_total ?? estimate?.rentalTotal ?? 0);
   const serviceFeeTotal = Number(currentRental?.service_fee_total ?? estimate?.serviceFeeTotal ?? 0);
   const taxAmount = Number(currentRental?.tax_amount ?? estimate?.taxAmount ?? 0);
   const securityDeposit = Number(currentRental?.security_deposit ?? estimate?.securityDeposit ?? 0);
   const total = rentalTotal + serviceFeeTotal + taxAmount + securityDeposit;
-  const amountDue = paymentPartiallyPaid ? Number(remainingRentalBalance || 0) : total;
+  const amountDue = recovery.requestedAmount ?? (paymentPartiallyPaid ? Number(remainingRentalBalance || 0) : total);
   const depositWaived = Boolean(currentRental?.discount_waives_security_deposit);
   const correctingIdentity = Boolean(identityCorrectionTarget);
   const showCorrectionName = ['full_name', 'identity_details'].includes(identityCorrectionTarget);
@@ -6030,7 +6079,7 @@ function PreviewCheckout({
   const adminManagedBooking = Boolean(adminBookingHandoff?.rental_id);
   const returningAdminPath = adminBookingHandoff?.customer_path === 'returning';
 
-  const inlinePayment = (publicBooking || adminManagedBooking) && !paymentPartiallyPaid && !isBookingFlowTestVehicle(vehicle) && total > 0;
+  const inlinePayment = Boolean(recovery.requestedAmount) || (publicBooking || adminManagedBooking) && !paymentPartiallyPaid && !isBookingFlowTestVehicle(vehicle) && total > 0;
   const [paymentRequest, setPaymentRequest] = useState(null);
   const openingPayment = useRef(false);
   const [paymentPage, setPaymentPage] = useState(() => window.location.hash === '#secure-payment');
@@ -6044,12 +6093,12 @@ function PreviewCheckout({
     setPaymentPage(false);
     setActiveSection('payment');
   }
-  const paymentKey = [currentRental?.id,total,currentRental?.discount_code].join(':');
+  const paymentKey = [currentRental?.id,total,currentRental?.discount_code,linkId || livePayment?.requestId].join(':');
   useEffect(() => {
     if (inlinePayment && (identityVerified || agreementSigned)) preloadStripe();
   }, [inlinePayment, identityVerified, agreementSigned]);
   function openPayment() {
-    if (paymentSaving || openingPayment.current) return;
+    if (!recovery.canPay || paymentSaving || openingPayment.current) return;
     openingPayment.current = true;
     if (window.location.hash !== '#secure-payment') window.location.hash = 'secure-payment';
     setPaymentPage(true);
@@ -6065,17 +6114,17 @@ function PreviewCheckout({
     else if (paymentPage && !paymentRequest && inlinePayment && documentsComplete && contactStepCompleted &&
       identityVerified && agreementSigned && !checkoutExpired && !paymentPaid && currentRental?.id) openPayment();
   }, [paymentPage, paymentRequest, inlinePayment, documentsComplete, contactStepCompleted, identityVerified,
-    agreementSigned, checkoutExpired, paymentPaid, paymentKey, currentRental?.id]);
+    agreementSigned, checkoutExpired, paymentPaid, paymentKey, currentRental?.id, recovery.canPay]);
 
   const previousDocumentsComplete = useRef(false);
   useEffect(() => {
     const finishedDocuments = documentsComplete && !previousDocumentsComplete.current;
     previousDocumentsComplete.current = documentsComplete;
-    if (paymentPaid) return;
+    if (paymentPaid) { if (!bookingComplete) setActiveSection(recovery.next); return; }
     if (activeSection === 'identity' && identityVerified) setActiveSection('documents');
     if (activeSection === 'documents' && finishedDocuments) setActiveSection('agreement');
     if (activeSection === 'agreement' && agreementSigned) setActiveSection('payment');
-  }, [activeSection, identityVerified, documentsComplete, agreementSigned, paymentPaid, setActiveSection]);
+  }, [identityVerified, documentsComplete, agreementSigned, paymentPaid, setActiveSection, recovery.next]);
 
   useEffect(() => {
     const section = document.querySelector(`[data-checkout-section="${activeSection}"]`);
@@ -6106,7 +6155,7 @@ function PreviewCheckout({
     );
   }
 
-  if (paymentPaid && !currentRental?.rental_receipt_destinations?.email) {
+  if (bookingComplete && !currentRental?.rental_receipt_destinations?.email) {
     return <div className="preview-checkout-shell">
       <PreviewTopbar />
       <main className="preview-confirmation">
@@ -6118,7 +6167,7 @@ function PreviewCheckout({
     </div>;
   }
 
-  if (paymentPaid) {
+  if (bookingComplete) {
     return (
       <div className="preview-checkout-shell">
         <PreviewTopbar />
@@ -6152,7 +6201,7 @@ function PreviewCheckout({
     return <CheckoutExpiredScreen reservationForm={reservationForm} />;
   }
 
-  if (paymentPage && paymentRequest?.key === paymentKey && inlinePayment) {
+  if (recovery.canPay && paymentPage && paymentRequest?.key === paymentKey && inlinePayment) {
     return <main className="final-payment-page">
       <BookingCardPayment rentalId={currentRental.id} request={paymentRequest.result} onRetry={openPayment} onBack={backToReview}
         logo={logoUrl} email={userEmail} amount={amountDue} discountCode={currentRental?.discount_code}
@@ -6193,7 +6242,12 @@ function PreviewCheckout({
           </div>
 
           {enrollment}
-          {earlyCouponField}
+          {!paymentPaid && !livePayment?.requestId && earlyCouponField}
+          {currentRental && <div className="preview-guided-path-banner">
+            <div role="status">{recovery.message && <p>{recovery.message}</p>}
+              {!paymentPaid && <button type="button" className="preview-secondary-button" onClick={checkPayment}>Check payment status</button>}
+            </div>
+          </div>}
           <PreviewCheckoutSection sectionKey="contact" number="1" title="Contact information" summary={contactStepCompleted ? `${profileForm.full_name} • Phone verified` : 'Tell us who will be driving'} completed={contactStepCompleted} open={activeSection === 'contact'} onOpen={() => setActiveSection('contact')}>
             {correctingIdentity && <div className="identity-correction-notice" role="status">
               <strong>Correct only the highlighted identity information.</strong>
@@ -6262,10 +6316,14 @@ function PreviewCheckout({
           <PreviewCheckoutSection sectionKey="agreement" number="4" title="Rental agreement" summary={agreementSigned ? 'Agreement signed' : 'Review the terms and add your signature'} completed={agreementSigned} open={activeSection === 'agreement'} onOpen={() => setActiveSection('agreement')}>
             {agreementSigned
               ? <button className="preview-secondary-button" type="button" onClick={openAgreement}>View signed agreement</button>
-              : documentsComplete ? agreementForm : <p>Upload your driver license and insurance to sign this agreement.</p>}
+              : contactStepCompleted && identityVerified && documentsComplete ? agreementForm : <p>Complete contact information, identity verification and driver documents before signing.</p>}
           </PreviewCheckoutSection>
 
-          <PreviewCheckoutSection sectionKey="payment" number="5" title="Payment" summary={paymentPaid ? 'Payment complete' : paymentPartiallyPaid ? `Remaining balance ${money(amountDue)}` : `Due today ${money(total)}`} completed={paymentPaid} open={activeSection === 'payment'} onOpen={() => setActiveSection('payment')}>
+          <PreviewCheckoutSection sectionKey="payment" number="5" title="Payment" summary={paymentPaid ? 'Payment complete' : recovery.requestedAmount ? `Requested payment ${money(amountDue)}` : paymentPartiallyPaid ? `Remaining balance ${money(amountDue)}` : `Due today ${money(total)}`} completed={paymentPaid} open={activeSection === 'payment'} onOpen={() => setActiveSection('payment')}>
+            {paymentPaid ? <p>Payment received. No additional booking payment is needed.</p>
+              : !recovery.canPay ? <p>{recovery.message || 'Finish the earlier steps before paying.'}</p>
+              : recovery.requestedAmount ? <button type="button" className="preview-primary-button" disabled={paymentSaving || checkoutExpired} onClick={openPayment}>Review requested payment · {money(amountDue)}</button>
+              : <>
             <Under25PricingNotice rental={currentRental} estimate={estimate} total={total} />
             {currentRental?.discount_code ? (
               <div className="preview-discount-applied" role="status">
@@ -6315,10 +6373,11 @@ function PreviewCheckout({
             <p className="preview-security-note"><ShieldCheck size={16} /> {isBookingFlowTestVehicle(vehicle) ? 'Internal test checkout records no charge and can never be used for a real vehicle.' : paymentPartiallyPaid ? 'Your previous payment and deposit remain credited. Stripe will collect only this revised-rental balance.' : 'Review the total to complete your booking.'}</p>
             <button className="preview-primary-button preview-pay-button" type="button" onClick={startStripeCheckout} disabled={paymentSaving || !agreementSigned || checkoutExpired}>{paymentSaving ? 'Completing…' : isBookingFlowTestVehicle(vehicle) ? 'Complete no-charge test booking' : paymentPartiallyPaid ? `Pay remaining ${money(amountDue)}` : `Pay ${money(total)} & book trip`} <ChevronRight size={18} /></button>
               </>}
+            </>}
           </PreviewCheckoutSection>
         </section>
 
-        <PreviewTripSummary taxRate={currentRental ? currentRental.contract_sales_tax_rate : estimate?.taxRate} tourism={Number(currentRental?.tourism_surcharge ?? estimate?.tourism ?? 0)} reservationForm={reservationForm} rentalTotal={rentalTotal} serviceFeeTotal={serviceFeeTotal} taxAmount={taxAmount} securityDeposit={securityDeposit} depositWaived={depositWaived} total={total} secondsRemaining={checkoutSecondsRemaining} expired={checkoutExpired} vehicle={vehicle} under25={Boolean(currentRental?.under_25_deposit_adjustment_type || estimate?.under25)} />
+        <PreviewTripSummary paymentPaid={paymentPaid} requested={recovery.requestedAmount} taxRate={currentRental ? currentRental.contract_sales_tax_rate : estimate?.taxRate} tourism={Number(currentRental?.tourism_surcharge ?? estimate?.tourism ?? 0)} reservationForm={reservationForm} rentalTotal={rentalTotal} serviceFeeTotal={serviceFeeTotal} taxAmount={taxAmount} securityDeposit={securityDeposit} depositWaived={depositWaived} total={total} secondsRemaining={checkoutSecondsRemaining} expired={checkoutExpired} vehicle={vehicle} under25={Boolean(currentRental?.under_25_deposit_adjustment_type || estimate?.under25)} />
       </main>
     </div>
   );
@@ -6379,7 +6438,7 @@ function Under25PricingNotice({ rental, estimate, total }) {
   );
 }
 
-function PreviewTripSummary({ taxRate, reservationForm, rentalTotal, serviceFeeTotal = 0, tourism = 0, taxAmount, securityDeposit, depositWaived = false, total, secondsRemaining, expired, vehicle, under25 = false }) {
+function PreviewTripSummary({ paymentPaid, requested, taxRate, reservationForm, rentalTotal, serviceFeeTotal = 0, tourism = 0, taxAmount, securityDeposit, depositWaived = false, total, secondsRemaining, expired, vehicle, under25 = false }) {
   const displayVehicle = vehicle || { name: 'Booking Flow Test Vehicle', id: BOOKING_FLOW_TEST_VEHICLE_ID };
   const features = getVehicleFeatures(displayVehicle);
   return (
@@ -6403,7 +6462,7 @@ function PreviewTripSummary({ taxRate, reservationForm, rentalTotal, serviceFeeT
         {Number(serviceFeeTotal) > tourism && <div><span>Booking fees</span><strong>{money(serviceFeeTotal-tourism)}</strong></div>}
         <div><span>Estimated tax{taxRateSuffix(taxRate)}</span><strong>{Number.isFinite(taxAmount) ? money(taxAmount) : 'Quote pending'}</strong></div>
         <div><span>Refundable deposit{under25 ? ' (Age 21–24)' : ''}</span><strong>{depositWaived ? 'Waived' : money(securityDeposit)}</strong></div>
-        <div className="preview-total-row"><span>Due today</span><strong>{Number.isFinite(total) ? money(total) : 'Quote pending'}</strong></div>
+        <div className="preview-total-row"><span>{paymentPaid ? 'Payment received' : requested ? 'Requested payment' : 'Due today'}</span><strong>{paymentPaid ? 'Paid' : requested ? money(requested) : Number.isFinite(total) ? money(total) : 'Quote pending'}</strong></div>
       </div>
       <p><ShieldCheck size={15} /> Secure checkout • Your progress is saved</p>
     </aside>
