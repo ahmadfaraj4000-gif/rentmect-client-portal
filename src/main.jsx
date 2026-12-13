@@ -5,7 +5,7 @@ import { usLoginPhone } from './phoneAccess.js';
 import { BookingCardPayment, bookingBillingEmail, preloadStripe } from './BookingCardPayment.jsx';
 import { transferRentalDocument } from './documentTransfer.js';
 import { agreementCopy, agreementMarkup, taxRateSuffix } from './agreementCopy.js';
-import { additionalChargeBalance } from './additionalChargeBalance.js';
+import { additionalChargeBalance, bookingBalance } from './additionalChargeBalance.js';
 import { bookingAvailabilityKey, bookingAvailabilityDecision, fetchBookingAvailability } from './bookingAvailability.js';
 import { rentalCalendarMinutes, rentalDayShortcut } from './rentalBillingTime.js';
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
@@ -1078,13 +1078,13 @@ function App() {
     } finally { checkingPayment.current=false; }
   }
   useEffect(()=>{
-    if(!currentRental?.id || !portalDataReady || paymentPaid || !(bookingPreviewCheckoutMode || agreementModalOpen || wizardOpen)) return;
+    if(!currentRental?.id || !portalDataReady || paymentPaid || !(bookingPreviewCheckoutMode || agreementModalOpen || wizardOpen || activeTab === 'payment')) return;
     const refresh=()=>{ if(!document.hidden) void checkBookingPayment(); };
     refresh();
     const timer=window.setInterval(refresh,10000);
     window.addEventListener('focus',refresh);
     return ()=>{window.clearInterval(timer);window.removeEventListener('focus',refresh);};
-  },[currentRental?.id,portalDataReady,paymentPaid,agreementSigned,bookingPreviewCheckoutMode,agreementModalOpen,wizardOpen]);
+  },[currentRental?.id,portalDataReady,paymentPaid,agreementSigned,bookingPreviewCheckoutMode,agreementModalOpen,wizardOpen,activeTab]);
 
   const paymentPartiallyPaid = ['partially_paid', 'partial'].includes(String(currentRental?.payment_status || '').toLowerCase());
   const [accountSnapshot, setAccountSnapshot] = useState(null);
@@ -1124,11 +1124,38 @@ function App() {
   const currentRentalPaidToDate = currentAccount ? Number(currentAccount.net_paid) : Math.max(0, currentRentalInvoiceTotal - currentRentalBalanceDue);
   const remainingRentalBalance = currentRentalBalanceDue;
   const netRentalPaid = currentRentalPaidToDate;
-  const currentRentalAdditionalCharges = rentalCharges.filter((charge) =>
+  const [chargeCheck, setChargeCheck] = useState(null);
+  useEffect(() => {
+    const id = currentRental?.id, owner = session?.user?.id;
+    if (!id || !owner || !portalDataReady || !(bookingPreviewCheckoutMode || ['payment','overview'].includes(activeTab) || wizardOpen)) return;
+    let active = true, running = false;
+    async function refreshCharges() {
+      if (running || document.hidden) return;
+      running = true;
+      try {
+        const result = await withReadRetry(() => supabase.from('rental_charge_items')
+          .select('*').eq('user_id',owner).eq('rental_id',id).order('created_at',{ascending:false}), 'Additional charges');
+        if (!active) return;
+        if (result.error || !result.data) throw Error();
+        setChargeCheck({id, rows:result.data});
+      } catch {
+        if (active) setChargeCheck({id, failed:true});
+      } finally { running = false; }
+    }
+    refreshCharges();
+    const timer = window.setInterval(refreshCharges,15000);
+    window.addEventListener('focus',refreshCharges);
+    return () => { active=false; window.clearInterval(timer); window.removeEventListener('focus',refreshCharges); };
+  }, [currentRental?.id,session?.user?.id,portalDataReady,bookingPreviewCheckoutMode,activeTab,wizardOpen,paymentPaid]);
+  const checkedCharges = chargeCheck?.id === currentRental?.id ? chargeCheck : null;
+  const currentRentalAdditionalCharges = (checkedCharges?.rows || rentalCharges).filter((charge) =>
     charge.rental_id === currentRental?.id
       && !charge.included_in_initial_payment
       && !['rental_amendment', 'rental_installment'].includes(charge.charge_type)
   );
+  const bill = bookingBalance(currentRental?.id, paymentPaid ? 0 : remainingRentalBalance,
+    currentRentalAdditionalCharges, paymentPaid ? null : livePayment?.amount);
+  bill.failed = checkedCharges?.failed;
   const checkoutDeadline = checkoutExpiresAt ? new Date(checkoutExpiresAt).getTime() : 0;
   const checkoutSecondsRemaining = checkoutDeadline
     ? Math.max(0, Math.ceil((checkoutDeadline - checkoutNow) / 1000))
@@ -3462,7 +3489,7 @@ function loadSavedBookingFromWebsite() {
   const tripStatement = isTripInProgress(currentRental);
   const billingStatements = explicitStatement ? [explicitStatement] : accountStatementIds(rentals, rentalCharges);
   const showBookingBill = !explicitStatement && !tripStatement && Boolean(currentRental || (checkoutIntent && estimate && !estimate.invalid));
-  const bookingAmountDue = currentRental ? currentRentalBalanceDue : estimate && !estimate.invalid ? estimate.checkoutTotal + estimate.securityDeposit : null;
+  const bookingAmountDue = currentRental ? bill.payment : estimate && !estimate.invalid ? estimate.checkoutTotal + estimate.securityDeposit : null;
   function openStatementCheckout(target,rentalId) {
     openAccountPayment(target.type,target.id,rentalId);
   }
@@ -3728,6 +3755,7 @@ function loadSavedBookingFromWebsite() {
           linkId={bookingRequestId}
           checkPayment={()=>checkBookingPayment(true)}
           paymentPartiallyPaid={paymentPartiallyPaid}
+          bill={bill}
           remainingRentalBalance={remainingRentalBalance}
           netRentalPaid={netRentalPaid}
           paymentSaving={paymentSaving}
@@ -3860,6 +3888,11 @@ function loadSavedBookingFromWebsite() {
                 </div>
               </div>
             </section>
+
+            {bill.items.length > 0 && <section className="panel">
+              <BookingExtras bill={bill} summary/>
+              <button type="button" className="secondary-btn" onClick={()=>setActiveTab('payment')}>Review billing</button>
+            </section>}
 
             {currentRental && (
               <section className="panel return-panel">
@@ -4219,7 +4252,7 @@ function loadSavedBookingFromWebsite() {
               <div className="invoice-row"><span>CT Sales Tax{taxRateSuffix(currentRental ? currentRental.contract_sales_tax_rate : estimate?.taxRate)}</span><strong>{currentRental ? money(currentRental.tax_amount) : estimate ? money(estimate.taxAmount) : 'Pending'}</strong></div>
               <div className="invoice-row"><span>Refundable Security Deposit{currentRental?.under_25_deposit_adjustment_type || estimate?.under25 ? ' (Age 21–24)' : ''}</span><strong>{currentRental?.discount_waives_security_deposit ? 'Waived' : currentRental ? money(currentRental.security_deposit) : estimate ? money(estimate.securityDeposit) : 'Pending'}</strong></div>
               <ServiceFeesSummary tourism={Number(currentRental?.tourism_surcharge ?? estimate?.tourism ?? 0)} serviceFees={serviceFees} total={currentRental?.service_fee_total ?? estimate?.serviceFeeTotal} />
-              <div className="invoice-row total-row"><span>{currentRental ? 'Current Invoice Total' : 'Total Due Today'}</span><strong>{currentRental ? money(currentRentalInvoiceTotal) : estimate && !estimate.invalid ? money(estimate.checkoutTotal + estimate.securityDeposit) : 'Pending'}</strong></div>
+              <div className="invoice-row total-row"><span>{currentRental ? 'Rental invoice including deposit' : 'Total Due Today'}</span><strong>{currentRental ? money(currentRentalInvoiceTotal) : estimate && !estimate.invalid ? money(estimate.checkoutTotal + estimate.securityDeposit) : 'Pending'}</strong></div>
               {currentRental && <>
                 {currentAccount?.pricing_periods?.map((period) => <div className="invoice-row" key={period.id}><span>{new Date(period.starts_at).toLocaleDateString('en-US', { timeZone: 'America/New_York' })} – {new Date(period.ends_at).toLocaleDateString('en-US', { timeZone: 'America/New_York' })} · {money(period.daily_rate)}/day (included above)</span><strong>{money(period.rental_amount)}</strong></div>)}
                 <div className="invoice-row payment-credit-row"><span>Payments Credited</span><strong>−{money(currentRentalPaidToDate)}</strong></div>
@@ -4239,14 +4272,15 @@ function loadSavedBookingFromWebsite() {
                 <div className="invoice-row"><span>Cancellation</span><strong>{CANCELLATION_TERMS}</strong></div>
               </div>
             </details>
+            <BookingExtras bill={bill} compact/>
             {currentRentalAdditionalCharges.length > 0 && (
               <div className="additional-charge-list">
                 <h4>Additional rental charges</h4>
                 <p className="muted">Tolls, add-ons, or other charges added by Rent Me CT appear here with their exact tax and payment status.</p>
                 {currentRentalAdditionalCharges.map((charge) => <div className="invoice-row" key={charge.id}>
                   <span>{charge.name}{charge.description ? ` — ${charge.description}` : ''}<small>Rental {String(charge.rental_id).slice(0, 8).toUpperCase()} • {prettyStatus(charge.status)}</small></span>
-                  <strong>{money(charge.allocation_managed && ['pending', 'failed', 'checkout_open'].includes(charge.status) ? additionalChargeBalance(charge) : charge.total_amount)}{charge.allocation_managed && <small>{money(charge.total_amount)} original · {money(additionalChargeBalance(charge))} remaining</small>}</strong>
-                  {['pending', 'failed', 'checkout_open'].includes(charge.status) && <button className="secondary-btn" type="button" onClick={() => payAdditionalRentalCharge(charge)} disabled={paymentSaving}>{paymentSaving ? 'Opening…' : 'Pay charge'}</button>}
+                  <strong>{money(['pending', 'failed', 'checkout_open'].includes(charge.status) ? additionalChargeBalance(charge) : charge.total_amount)}{charge.allocation_managed && <small>{money(charge.total_amount)} original · {money(additionalChargeBalance(charge))} remaining</small>}</strong>
+                  {['pending', 'failed', 'checkout_open'].includes(charge.status) && <button className="secondary-btn" type="button" onClick={() => payAdditionalRentalCharge(charge)} disabled={paymentSaving || Boolean(livePayment?.requestId || charge.payment_receipt_id || charge.external_toll_receipt_id || charge.checkout_creation_token)}>{paymentSaving ? 'Opening…' : 'Pay charge'}</button>}
                 </div>)}
               </div>
             )}
@@ -4406,6 +4440,7 @@ function loadSavedBookingFromWebsite() {
           paymentSaving={paymentSaving}
           paymentPaid={paymentPaid}
           paymentPartiallyPaid={paymentPartiallyPaid}
+          bill={bill}
           remainingRentalBalance={remainingRentalBalance}
           netRentalPaid={netRentalPaid}
           identityStatus={identityStatus}
@@ -4670,7 +4705,7 @@ function WizardModal({
   paymentSaving,
   paymentPaid,
   paymentPartiallyPaid,
-  remainingRentalBalance,
+  bill, remainingRentalBalance,
   netRentalPaid,
   identityStatus,
   identityErrorCode,
@@ -4987,6 +5022,7 @@ function WizardModal({
               <div className="invoice-row"><span>Refundable Security Deposit{currentRental?.under_25_deposit_adjustment_type || estimate?.under25 ? ' (Age 21–24)' : ''}</span><strong>{currentRental?.discount_waives_security_deposit ? 'Waived' : currentRental ? money(currentRental.security_deposit) : estimate ? money(estimate.securityDeposit) : 'Pending'}</strong></div>
               <ServiceFeesSummary tourism={Number(currentRental?.tourism_surcharge ?? estimate?.tourism ?? 0)} serviceFees={serviceFees} total={currentRental?.service_fee_total ?? estimate?.serviceFeeTotal} />
               {paymentPartiallyPaid && <><div className="invoice-row discount-row"><span>Payments already received</span><strong>−{money(netRentalPaid)}</strong></div><div className="invoice-row total-row"><span>Remaining rental balance</span><strong>{money(remainingRentalBalance)}</strong></div></>}
+              <BookingExtras bill={bill}/>
               <div className="invoice-row"><span>Mileage</span><strong>{MILEAGE_POLICY}</strong></div>
               <div className="invoice-row"><span>Pickup</span><strong>{paymentPaid ? RENTMECT_ADDRESS : 'Farmington, CT — address provided after checkout'}</strong></div>
               <div className="invoice-row"><span>Booking checklist</span><strong>Phone, Identity, license, insurance, and agreement are complete before payment unlocks.</strong></div>
@@ -5998,6 +6034,18 @@ function PreviewTopbar({ onBack, label = 'Rent Me CT' }) {
   );
 }
 
+function BookingExtras({bill, summary=false, compact=false}) {
+  if (bill?.failed) return <p role="alert">Additional charges could not be checked. Refresh to verify your full balance.</p>;
+  if (!bill?.items.length) return null;
+  return <section className="booking-extras" aria-label="Outstanding booking balance">
+    <div><span>Rental and deposit remaining</span><b>{money(bill.rental)}</b></div>
+    <div><strong>Additional charges</strong><b>{money(bill.extras)}</b></div>
+    {!compact && bill.items.map(item => <div key={item.id}><span>{item.name}</span><b>{money(item.amount)}</b></div>)}
+    <div className="booking-full-due"><span>Total outstanding</span><b>{money(bill.outstanding)}</b></div>
+    {!summary && bill.payment < bill.outstanding && <small>{bill.payment > 0 ? 'This payment covers '+money(bill.payment)+'. ' : ''}Review the remaining charges in Billing.</small>}
+  </section>;
+}
+
 function PreviewCheckout({
   earlyCouponField,
   publicBooking,
@@ -6051,7 +6099,7 @@ function PreviewCheckout({
   openAgreement,
   paymentPaid, livePayment, linkId, checkPayment,
   paymentPartiallyPaid,
-  remainingRentalBalance,
+  bill, remainingRentalBalance,
   netRentalPaid,
   paymentSaving,
   startStripeCheckout,
@@ -6110,11 +6158,12 @@ function PreviewCheckout({
     setPaymentPage(true);
     const result = startStripeCheckout('inline').then(session => ({session}), error => ({error}))
       .finally(() => { openingPayment.current=false; });
-    setPaymentRequest({key:paymentKey,result});
+    setPaymentRequest({key:paymentKey,result,requestId:livePayment?.requestId});
   }
   useEffect(() => {
     if (paymentPage && paymentRequest && paymentRequest.key !== paymentKey) {
-      if (inlinePayment) openPayment();
+      if (paymentRequest.requestId && paymentRequest.requestId !== livePayment?.requestId) backToReview();
+      else if (inlinePayment) openPayment();
       else backToReview();
     }
     else if (paymentPage && !paymentRequest && inlinePayment && documentsComplete && contactStepCompleted &&
@@ -6167,6 +6216,7 @@ function PreviewCheckout({
       <main className="preview-confirmation">
         <CheckCircle2 size={48} />
         <h1>Payment received</h1>
+        <BookingExtras bill={bill}/>
         <p>Enter your email for your receipt and signed agreement, then view your booking confirmation.</p>
         <BookingEmail rentalId={currentRental.id} initialEmail={userEmail || bookingBillingEmail(currentRental.id)} onSaved={recordReceiptEmail} />
       </main>
@@ -6181,6 +6231,8 @@ function PreviewCheckout({
           <CheckCircle2 size={54} />
           <p className="eyebrow">Booking received</p>
           <h1>Your booking is complete.</h1>
+          <BookingExtras bill={bill}/>
+          {bill.items.length > 0 && <a className="preview-secondary-button" href={'?billing=1&statement='+encodeURIComponent(currentRental.id)}>Review remaining charges</a>}
           <p>Your documents will be emailed to {currentRental.rental_receipt_destinations.email}.</p>
           <div className="preview-confirmation-trip">
             <strong>Booking {currentRental.id.replace(/-/g,'').slice(0,10).toUpperCase()}</strong>
@@ -6210,7 +6262,7 @@ function PreviewCheckout({
   if (recovery.canPay && paymentPage && paymentRequest?.key === paymentKey && inlinePayment) {
     return <main className="final-payment-page">
       <BookingCardPayment rentalId={currentRental.id} request={paymentRequest.result} onRetry={openPayment} onBack={backToReview}
-        logo={logoUrl} email={userEmail} amount={amountDue} discountCode={currentRental?.discount_code}
+        balanceDetails={amount => <BookingExtras bill={{...bill,payment:amount}}/>} logo={logoUrl} email={userEmail} amount={amountDue} discountCode={currentRental?.discount_code}
         discountAmount={currentRental?.discount_amount} discountInput={discountInput} setDiscountInput={setDiscountInput}
         discountSaving={discountSaving} applyDiscount={applyCustomerDiscount}/>
     </main>;
@@ -6325,8 +6377,9 @@ function PreviewCheckout({
               : contactStepCompleted && identityVerified && documentsComplete ? agreementForm : <p>Complete contact information, identity verification and driver documents before signing.</p>}
           </PreviewCheckoutSection>
 
-          <PreviewCheckoutSection sectionKey="payment" number="5" title="Payment" summary={paymentPaid ? 'Payment complete' : recovery.requestedAmount ? `Requested payment ${money(amountDue)}` : paymentPartiallyPaid ? `Remaining balance ${money(amountDue)}` : `Due today ${money(total)}`} completed={paymentPaid} open={activeSection === 'payment'} onOpen={() => setActiveSection('payment')}>
-            {paymentPaid ? <p>Payment received. No additional booking payment is needed.</p>
+          <PreviewCheckoutSection sectionKey="payment" number="5" title="Payment" summary={bill.items.length ? 'Total outstanding '+money(bill.outstanding) : paymentPaid ? 'Payment complete' : recovery.requestedAmount ? `Requested payment ${money(amountDue)}` : paymentPartiallyPaid ? `Remaining balance ${money(amountDue)}` : `Due today ${money(total)}`} completed={paymentPaid} open={activeSection === 'payment'} onOpen={() => setActiveSection('payment')}>
+            <BookingExtras bill={bill}/>
+            {paymentPaid ? <p>Rental payment received.</p>
               : !recovery.canPay ? <p>{recovery.message || 'Finish the earlier steps before paying.'}</p>
               : recovery.requestedAmount ? <button type="button" className="preview-primary-button" disabled={paymentSaving || checkoutExpired} onClick={openPayment}>Review requested payment · {money(amountDue)}</button>
               : <>
@@ -6371,7 +6424,7 @@ function PreviewCheckout({
               <div><span>Refundable security deposit{currentRental?.under_25_deposit_adjustment_type || estimate?.under25 ? ' (Age 21–24)' : ''}</span><strong>{depositWaived ? 'Waived' : money(securityDeposit)}</strong></div>
               <ServiceFeesSummary tourism={Number(currentRental?.tourism_surcharge ?? estimate?.tourism ?? 0)} serviceFees={serviceFees} total={serviceFeeTotal} />
               {paymentPartiallyPaid && <div className="discount-row"><span>Payments already received</span><strong>−{money(netRentalPaid)}</strong></div>}
-              <div className="preview-payment-total"><span>{paymentPartiallyPaid ? 'Remaining rental balance' : 'Total due today'}</span><strong>{money(amountDue)}</strong></div>
+              <div className="preview-payment-total"><span>{bill.items.length ? 'This payment' : paymentPartiallyPaid ? 'Remaining rental balance' : 'Total due today'}</span><strong>{money(amountDue)}</strong></div>
             </div>
             {inlinePayment
               ? <button type="button" className="preview-primary-button preview-pay-button" disabled={paymentSaving || !agreementSigned || checkoutExpired || discountSaving} onClick={openPayment}><CreditCard size={18}/> Continue to payment · {money(amountDue)}</button>
@@ -6383,7 +6436,7 @@ function PreviewCheckout({
           </PreviewCheckoutSection>
         </section>
 
-        <PreviewTripSummary paymentPaid={paymentPaid} requested={recovery.requestedAmount} taxRate={currentRental ? currentRental.contract_sales_tax_rate : estimate?.taxRate} tourism={Number(currentRental?.tourism_surcharge ?? estimate?.tourism ?? 0)} reservationForm={reservationForm} rentalTotal={rentalTotal} serviceFeeTotal={serviceFeeTotal} taxAmount={taxAmount} securityDeposit={securityDeposit} depositWaived={depositWaived} total={total} secondsRemaining={checkoutSecondsRemaining} expired={checkoutExpired} vehicle={vehicle} under25={Boolean(currentRental?.under_25_deposit_adjustment_type || estimate?.under25)} />
+        <PreviewTripSummary bill={bill} paymentPaid={paymentPaid} requested={recovery.requestedAmount} taxRate={currentRental ? currentRental.contract_sales_tax_rate : estimate?.taxRate} tourism={Number(currentRental?.tourism_surcharge ?? estimate?.tourism ?? 0)} reservationForm={reservationForm} rentalTotal={rentalTotal} serviceFeeTotal={serviceFeeTotal} taxAmount={taxAmount} securityDeposit={securityDeposit} depositWaived={depositWaived} total={total} secondsRemaining={checkoutSecondsRemaining} expired={checkoutExpired} vehicle={vehicle} under25={Boolean(currentRental?.under_25_deposit_adjustment_type || estimate?.under25)} />
       </main>
     </div>
   );
@@ -6444,7 +6497,7 @@ function Under25PricingNotice({ rental, estimate, total }) {
   );
 }
 
-function PreviewTripSummary({ paymentPaid, requested, taxRate, reservationForm, rentalTotal, serviceFeeTotal = 0, tourism = 0, taxAmount, securityDeposit, depositWaived = false, total, secondsRemaining, expired, vehicle, under25 = false }) {
+function PreviewTripSummary({ bill, paymentPaid, requested, taxRate, reservationForm, rentalTotal, serviceFeeTotal = 0, tourism = 0, taxAmount, securityDeposit, depositWaived = false, total, secondsRemaining, expired, vehicle, under25 = false }) {
   const displayVehicle = vehicle || { name: 'Booking Flow Test Vehicle', id: BOOKING_FLOW_TEST_VEHICLE_ID };
   const features = getVehicleFeatures(displayVehicle);
   return (
@@ -6468,7 +6521,8 @@ function PreviewTripSummary({ paymentPaid, requested, taxRate, reservationForm, 
         {Number(serviceFeeTotal) > tourism && <div><span>Booking fees</span><strong>{money(serviceFeeTotal-tourism)}</strong></div>}
         <div><span>Estimated tax{taxRateSuffix(taxRate)}</span><strong>{Number.isFinite(taxAmount) ? money(taxAmount) : 'Quote pending'}</strong></div>
         <div><span>Refundable deposit{under25 ? ' (Age 21–24)' : ''}</span><strong>{depositWaived ? 'Waived' : money(securityDeposit)}</strong></div>
-        <div className="preview-total-row"><span>{paymentPaid ? 'Payment received' : requested ? 'Requested payment' : 'Due today'}</span><strong>{paymentPaid ? 'Paid' : requested ? money(requested) : Number.isFinite(total) ? money(total) : 'Quote pending'}</strong></div>
+        {bill?.items.length ? <BookingExtras bill={bill}/> :
+        <div className="preview-total-row"><span>{paymentPaid ? 'Payment received' : requested ? 'Requested payment' : 'Due today'}</span><strong>{paymentPaid ? 'Paid' : requested ? money(requested) : Number.isFinite(total) ? money(total) : 'Quote pending'}</strong></div>}
       </div>
       <p><ShieldCheck size={15} /> Secure checkout • Your progress is saved</p>
     </aside>
