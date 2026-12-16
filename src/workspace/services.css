@@ -10,3 +10,17 @@
 .rental-service [role=alert]{color:#872c1d}
 .rental-service article{padding:10px 0;border-bottom:1px solid #ccded1}
 .rental-service p{margin:9px 0;font-size:14px;color:inherit}
+.rental-service summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:32px}
+.rental-service summary::-webkit-details-marker{display:none}
+.rental-service summary:after{content:"";flex:0 0 16px;height:16px;color:#185935;background:linear-gradient(currentColor,currentColor) center/12px 2px no-repeat,linear-gradient(currentColor,currentColor) center/2px 12px no-repeat}
+details.rental-service[open]>summary:after,.rental-service details[open]>summary:after{background-size:12px 2px,0 0}
+.rental-service label:is(.rs-choice,.rs-consent){display:flex!important;align-items:flex-start;gap:12px;padding:10px 0;line-height:1.5;cursor:pointer}
+.rental-service label.rs-consent{margin:12px 0;border-top:1px solid #ccded1}
+.rental-service label:is(.rs-choice,.rs-consent) input[type=checkbox]{flex:0 0 20px;width:20px!important;height:20px!important;margin:1px 0!important;accent-color:#17583d}
+.rental-service .rs-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:10px}
+.rental-service button.rs-reject{background:transparent;color:#942a24}
+.rental-service button{margin:6px 12px 6px 0}
+.rental-service button:focus-visible,.rental-service summary:focus-visible{outline:2px solid #16553a;outline-offset:3px}
+.rs-packet[hidden]{display:none!important}
+.rs-packet>label:not(.rs-choice){margin-top:16px}
+.rs-packet iframe{margin:16px 0;border:0}

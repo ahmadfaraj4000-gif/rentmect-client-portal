@@ -598,6 +598,9 @@ function App() {
       .channel(`client-portal-state-${session.user.id}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'rentals', filter: `user_id=eq.${session.user.id}` }, () => scheduleRefresh('rentals', refreshRentals))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'rental_extension_requests', filter: `user_id=eq.${session.user.id}` }, () => scheduleRefresh('extensions', refreshExtensions))
+      .on('postgres_changes',{event:'UPDATE',schema:'public',table:'rental_services'},({new:row})=>{
+        if(row?.kind==='driver')window.dispatchEvent(new CustomEvent('driver-review',{detail:row.rental_id}))
+      })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'rental_documents', filter: `user_id=eq.${session.user.id}` }, () => scheduleRefresh('documents', refreshDocuments))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'rental_messages', filter: `user_id=eq.${session.user.id}` }, () => scheduleRefresh('messages', refreshMessages))
       .subscribe();
@@ -736,10 +739,13 @@ function App() {
     const id=currentRental?.id
     if(!id||currentRental.agreement_signed||RentalTools)return
     let active=true
-    supabase.from('rental_services').select('details').eq('rental_id',id).eq('kind','driver').eq('status','approved').then(({data})=>{
+    const readDrivers=()=>supabase.from('rental_services').select('details').eq('rental_id',id).eq('kind','driver').eq('status','approved').then(({data})=>{
       if(active&&data)setAuthorized({id,drivers:data.map(d=>({...d.details,status:'Approved'}))})
     })
-    return ()=>{active=false}
+    readDrivers()
+    window.addEventListener('focus',readDrivers)
+    window.addEventListener('driver-review',readDrivers)
+    return ()=>{active=false;window.removeEventListener('focus',readDrivers);window.removeEventListener('driver-review',readDrivers)}
   },[currentRental?.id,currentRental?.agreement_signed])
   const staffConfirmedApplies = currentRental?.booking_source === 'admin_manual';
   const phoneVerified = savedPhoneVerified && (profile?.phone_verification_method !== 'admin_in_person' || staffConfirmedApplies);
@@ -5365,7 +5371,7 @@ function AgreementModal({
         {agreementError && <button type="button" className="secondary-btn" onClick={checkPayment}>Check payment status</button>}
         {(validationError || agreementError) && <p className="agreement-signing-error" role="alert">{validationError || agreementError}</p>}
       </div>}
-      {alreadySigned && !currentRental.agreement_version?.startsWith('paper:') && <p className="agreement-review-status complete">{displayedAgreement.startsWith('APPROVED EXTENSION ADDENDUM') ? 'The approved return appears in the extension addendum. The signature date is the original signing date.' : 'This is the exact signed agreement stored with your rental.'}</p>}
+      {alreadySigned && !currentRental.agreement_version?.startsWith('paper:') && <p className="agreement-review-status complete">{displayedAgreement.startsWith('APPROVED EXTENSION ADDENDUM') ? 'The approved return appears in the extension addendum. The signature date is the original signing date.' : 'Signed agreement copy. Repeated fields come from your original signed details.'}</p>}
       <div className="button-row end-row agreement-sign-actions">
         {!alreadySigned && <button className="primary-btn" type="button" onClick={submit} disabled={agreementSaving}><FileSignature size={17} />{agreementSaving ? 'Saving signed agreement…' : '3. Agree, sign & continue'}</button>}
         {alreadySigned && <button className="secondary-btn" type="button" onClick={() => downloadAgreement(currentRental)}>Download Agreement</button>}
@@ -7753,7 +7759,7 @@ Vehicle: ${vehicle?.name || 'Pending'}${rental?.contract_agreed_vehicle_value ? 
 Connecticut Tourism Surcharge: ${money(rental?.tourism_surcharge || 0)}
 Make: ${vehicle?.brand || vehicle?.make || 'Pending'}
 Model: ${vehicle?.model || 'Pending'}
-Year: ${vehicle?.year || 'Pending'}
+Year: ${vehicle?.model_year || vehicle?.year || 'Pending'}
 VIN: ${vehicle?.vin || 'Pending'}
 License Plate: ${vehicle?.plate_number || vehicle?.license_plate || 'Pending'}
 
