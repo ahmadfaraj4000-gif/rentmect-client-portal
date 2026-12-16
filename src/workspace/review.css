@@ -108,7 +108,7 @@ button.primary{color:white!important}
  .condition-switch{gap:4px;padding:4px;border-radius:28px;background:#edf3ef}
  .condition-switch button{flex:1;min-height:44px;background:transparent;border:none}
  .condition-switch button[aria-pressed=true],.clear-damage[aria-pressed=true]{color:white;background:#103f2d}
- .inspection-report .diagram{background:#f2f6f4;touch-action:manipulation}
+ .inspection-report .diagram{background:#f1f9f4;touch-action:manipulation}
  .manual-marker{border:0;color:var(--accent)}
  .clear-damage{margin-top:6px}
  #sign{margin-top:22px;padding:20px 0 0}
