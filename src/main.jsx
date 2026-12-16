@@ -1055,6 +1055,8 @@ function App() {
   }, [currentRental?.id, currentRental?.agreement_signed, currentRental?.agreement_version, currentRental?.return_date, currentRental?.return_time]);
 
   const paymentPaid = currentRental?.payment_status === 'paid';
+  const pickupAvailable = paymentPaid && agreementSigned && !currentRental?.merchant_id &&
+    ['document_review','approved','ready_for_pickup'].includes(currentRental?.status);
   const [paymentCheck,setPaymentCheck] = useState(null);
   const livePayment = paymentCheck?.rentalId === currentRental?.id ? paymentCheck?.data : null;
   const checkingPayment = useRef(false);
@@ -3694,7 +3696,7 @@ function loadSavedBookingFromWebsite() {
 
   if (pickupRentalId && session?.user?.id) {
     if (!portalDataReady) return <LoadingScreen />;
-    const eligible = currentRental?.id === pickupRentalId && currentRental.user_id === session.user.id && paymentPaid && ['approved','ready_for_pickup'].includes(currentRental.status);
+    const eligible = currentRental?.id === pickupRentalId && currentRental.user_id === session.user.id && pickupAvailable;
     return <main className="portal-main compact-main">
       {eligible ? (RentalTools ? <RentalTools mode="inspection" /> : <Suspense fallback={<LoadingScreen />}><CustomerPickup key={pickupRentalId} rentalId={pickupRentalId}/></Suspense>) : <section className="panel"><h2>Pickup inspection unavailable</h2><p>Check the rental and payment status or contact the office.</p></section>}
       <a className="secondary-btn" href={window.location.pathname}>Back to my rental</a>
@@ -3908,6 +3910,9 @@ function loadSavedBookingFromWebsite() {
               <div>
                 <p className="eyebrow">{currentRental ? 'Current Rental' : 'Reservation Setup'}</p>
                 <h2>{displayedVehicle?.name || 'Finish Your Rental'}</h2>
+                {pickupAvailable && !RentalTools && <div className="customer-trip-actions">
+                  <a className="primary-btn" href={'?pickupRental=' + encodeURIComponent(currentRental.id) + '#pickup'}>Pickup photos &amp; signature</a>
+                </div>}
                 {canOpenExtension && <div className="customer-trip-actions">
                   <p>Return by <strong>{formatRentalDate(overviewReturnDate, overviewReturnTime)}</strong></p>
                   <button type="button" className="primary-btn" onClick={openRentalExtension}><Clock size={18} /> {extensionActionLabel}</button>
