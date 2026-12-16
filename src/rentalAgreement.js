@@ -128,7 +128,7 @@ Company may transfer liability or charge the Renter directly, including administ
 
 OPTIONAL TOLL PACKAGES (DECEMBER 16, 2026)
 Without a paid package, the Renter pays tolls and applicable administrative fees as incurred. A selected package appears as a separate charge for this rental. Daily costs $9.99 per booked day for all booked days. Weekly costs $39.99 and is available only for a seven-day rental. Whole rental costs $99.99 for the rental.
-Once the package is paid, its price is the total amount of tolls covered for this rental. Each TollSpot crossing matched and posted to the rental reduces the available balance by the actual toll amount. A covered crossing has no additional toll or administrative charge.
+Once the package is paid, its price is the total amount of tolls covered for this rental. Matching a TollSpot crossing to the rental does not use any credit. When Rent Me CT staff confirm the toll charge, the actual toll amount is deducted from the available package balance up to the remaining credit. A covered crossing has no additional toll or administrative charge.
 If tolls exceed the package balance, the Renter pays only the uncovered portion of the crossing plus a one-time $9.99 administrative fee per rental. The Renter pays subsequent tolls in full without another package overage fee. This applies to tolls incurred during the rental even if they post after return.
 
 ATTORNEYS’ FEES AND COLLECTION COSTS
