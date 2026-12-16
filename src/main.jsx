@@ -1157,7 +1157,14 @@ function App() {
   useEffect(() => {
     const id = currentRental?.id, owner = session?.user?.id;
     if (!id || !owner || !portalDataReady || !(bookingPreviewCheckoutMode || ['payment','overview'].includes(activeTab) || wizardOpen)) return;
-    let active = true, running = false;
+    let active = true, running = false, queued = false;
+    function chargeAdded(event) {
+      if (event.detail && event.detail !== id) return;
+      setStatementRevision(n=>n+1);
+      setChargeCheck(null);
+      if (running) queued = true;
+      else refreshCharges();
+    }
     async function refreshCharges() {
       if (running || document.hidden) return;
       running = true;
@@ -1166,15 +1173,19 @@ function App() {
           .select('*').eq('user_id',owner).eq('rental_id',id).order('created_at',{ascending:false}), 'Additional charges');
         if (!active) return;
         if (result.error || !result.data) throw Error();
+        if (queued) return;
         setChargeCheck({id, rows:result.data});
       } catch {
         if (active) setChargeCheck({id, failed:true});
-      } finally { running = false; }
+      } finally {
+        running = false;
+        if (active && queued) { queued = false; void refreshCharges(); }
+      }
     }
     refreshCharges();
     const timer = window.setInterval(refreshCharges,15000);
-    window.addEventListener('rental-charge-added',refreshCharges);window.addEventListener('focus',refreshCharges);
-    return () => { active=false; window.clearInterval(timer); window.removeEventListener('rental-charge-added',refreshCharges);window.removeEventListener('focus',refreshCharges); };
+    window.addEventListener('rental-charge-added',chargeAdded);window.addEventListener('focus',refreshCharges);
+    return () => { active=false; window.clearInterval(timer); window.removeEventListener('rental-charge-added',chargeAdded);window.removeEventListener('focus',refreshCharges); };
   }, [currentRental?.id,session?.user?.id,portalDataReady,bookingPreviewCheckoutMode,activeTab,wizardOpen,paymentPaid]);
   const checkedCharges = chargeCheck?.id === currentRental?.id ? chargeCheck : null;
   const currentRentalAdditionalCharges = (checkedCharges?.rows || rentalCharges).filter((charge) =>

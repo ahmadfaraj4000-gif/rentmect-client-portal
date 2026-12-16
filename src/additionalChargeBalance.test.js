@@ -39,3 +39,11 @@ test('full booking collects every open remainder once and respects staff-selecte
  assert.equal(bookingBalance('r',448.34,charges,18000,true).combinedBookingCents,undefined);
  assert.equal(bookingBalance('r',448.34,[],null,true).combinedBookingCents,undefined);
 });
+
+test('a prepaid toll package is a separate charge and counted once in combined checkout',()=>{
+ const item={id:'toll',rental_id:'r',charge_type:'toll_package',name:'Whole rental toll package',total_amount:99.99,included_in_initial_payment:false,status:'pending'}
+ const bill=bookingBalance('r',400,[item],null,true)
+ assert.deepEqual(bill.items,[{id:'toll',name:item.name,amount:99.99}])
+ assert.equal(bill.combinedBookingCents,49999)
+ assert.equal(bookingBalance('r',400,[{...item,status:'paid'}],null,true).extras,0)
+})
