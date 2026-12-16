@@ -1,3 +1,5 @@
+import { RentalTools } from './workspace/entry.js';
+import { fillAddendum } from './workspace/addendum.js';
 import { bookingRecovery } from './bookingRecovery.js';
 import { isDesktopIdentityDevice, identityPhoneRequest } from './identityPhone.js';
 import { BookingEmail, PhoneAccess, PhoneChoices, PhoneEnrollment } from './PhoneAccess.jsx';
@@ -124,6 +126,7 @@ const SMS_CONSENT_SOURCE = 'client_portal';
 const SMS_CONSENT_TEXT = 'I agree to receive automated transactional SMS messages from Rent Me CT about bookings, payments, documents, pickup, returns, extensions, and customer support. Message frequency varies. Message and data rates may apply. Reply STOP to unsubscribe or HELP for help. Consent is not a condition of purchase.';
 const SMS_TERMS_URL = 'https://rentmect.com/terms.html#sms-terms';
 const SMS_PRIVACY_URL = 'https://rentmect.com/privacy-policy.html#sms-privacy';
+const CustomerPickup = lazy(() => import('./workspace/Pickup.jsx'));
 const BLOCKING_RENTAL_STATUSES = ['pending', 'documents_needed', 'document_review', 'ready_for_pickup', 'approved', 'active', 'overdue', 'return_initiated', 'checkout_hold', 'calendar_block'];
 const ACTIVE_POSSESSION_RENTAL_STATUSES = ['active', 'rented', 'overdue', 'return_initiated'];
 const SINGLE_RENTAL_BOOKING_MESSAGE = 'You already have an active rental. Rent Me CT allows one rental at a time. To keep your current vehicle longer, open Manage Rental in the client portal and request an extension.';
@@ -133,6 +136,7 @@ function App() {
   const previewRoute = initialUrlParams.get('preview') || '';
   const adminBookingToken = initialUrlParams.get('adminBooking') || '';
   const bookingRequestId = initialUrlParams.get('bookingRequest') || '';
+  const pickupRentalId = initialUrlParams.get('pickupRental');
   const resumeRentalId = initialUrlParams.get('resumeRental') || '';
   const guidedAdminRentalId = initialUrlParams.get('adminRental') || '';
   const merchantDocumentsRoute = initialUrlParams.get('merchantDocuments') === '1' && Boolean(guidedAdminRentalId);
@@ -700,6 +704,7 @@ function App() {
     };
     const prioritizedRental = [...blockingRentals].sort((a, b) => priority(a.status) - priority(b.status))[0];
 
+    if (pickupRentalId) return blockingRentals.find(rental => rental.id === pickupRentalId) || null;
     if (resumeRentalId) return blockingRentals.find(rental => rental.id === resumeRentalId) || null;
     if (adminBookingRentalId) {
       return blockingRentals.find((rental) => rental.id === adminBookingRentalId) || prioritizedRental;
@@ -723,7 +728,7 @@ function App() {
     }
 
     return prioritizedRental;
-  }, [rentals, resumeRentalId, adminBookingRentalId, checkoutIntent, reservationForm.vehicleId, reservationForm.pickupDate, reservationForm.returnDate, reservationForm.pickupTime, reservationForm.returnTime]);
+  }, [rentals, pickupRentalId, resumeRentalId, adminBookingRentalId, checkoutIntent, reservationForm.vehicleId, reservationForm.pickupDate, reservationForm.returnDate, reservationForm.pickupTime, reservationForm.returnTime]);
 
   const staffConfirmedApplies = currentRental?.booking_source === 'admin_manual';
   const phoneVerified = savedPhoneVerified && (profile?.phone_verification_method !== 'admin_in_person' || staffConfirmedApplies);
@@ -1332,7 +1337,7 @@ function App() {
     if (!(resumeRentalId || adminBookingClaimed || (cars2BookingHandoff && bookingPreviewCheckoutMode)) || !portalDataReady || !currentRental?.id) return;
     if (!contactStepCompleted) setPreviewCheckoutSection('contact');
     else if (!identityVerified) setPreviewCheckoutSection('identity');
-    else if (!licenseUploaded || !insuranceUploaded) setPreviewCheckoutSection('documents');
+    else if (!licenseUploaded || !insuranceUploaded || (RentalTools && !agreementSigned && window.location.hash === '#drivers')) setPreviewCheckoutSection('documents');
     else if (!agreementSigned) setPreviewCheckoutSection('agreement');
     else setPreviewCheckoutSection('payment');
   }, [
@@ -2716,7 +2721,7 @@ function loadSavedBookingFromWebsite() {
       if (!rental?.id) throw new Error('Could not load your reservation. Please retry or contact Rent Me CT.');
       const snapshot = buildAgreementWithDetails({
         agreementText: AGREEMENT_TEXT,
-        profile: profileForm,
+        profile: { ...profile, ...profileForm },
         email: userEmail,
         vehicle: selectedVehicle || rental?.vehicles,
         reservation: {
@@ -3489,7 +3494,7 @@ function loadSavedBookingFromWebsite() {
 
   const agreementTextWithDetails = buildAgreementWithDetails({
     agreementText: AGREEMENT_TEXT,
-    profile: profileForm,
+    profile: { ...profile, ...profileForm },
     email: userEmail,
     vehicle: selectedVehicle || currentRental?.vehicles,
     reservation: reservationForm,
@@ -3687,6 +3692,14 @@ function loadSavedBookingFromWebsite() {
     </MerchantDocumentUpload></Suspense>;
   }
 
+  if (pickupRentalId && session?.user?.id) {
+    if (!portalDataReady) return <LoadingScreen />;
+    const eligible = currentRental?.id === pickupRentalId && currentRental.user_id === session.user.id && paymentPaid && ['approved','ready_for_pickup'].includes(currentRental.status);
+    return <main className="portal-main compact-main">
+      {eligible ? (RentalTools ? <RentalTools mode="inspection" /> : <Suspense fallback={<LoadingScreen />}><CustomerPickup key={pickupRentalId} rentalId={pickupRentalId}/></Suspense>) : <section className="panel"><h2>Pickup inspection unavailable</h2><p>Check the rental and payment status or contact the office.</p></section>}
+      <a className="secondary-btn" href={window.location.pathname}>Back to my rental</a>
+    </main>;
+  }
   if (resumeRentalId && !portalDataReady) return <LoadingScreen />;
   if (resumeRentalId && !currentRental) return <main className="preview-expired-screen">
     <h1>This reservation is unavailable</h1>
@@ -3921,6 +3934,7 @@ function loadSavedBookingFromWebsite() {
               </div>
             </section>
 
+            {currentRental && paymentPaid && RentalTools && <RentalTools mode="inspection" />}
             {tripStatement && !currentRental.merchant_id && <BalancePicker key={currentRental.id} compact rental={currentRental}
               client={supabase} revision={statementRevision} onReview={()=>reviewBilling(currentRental.id)}/>}
             {pastBalances.map(r=><BalancePicker compact key={r.id} rental={r} client={supabase}
@@ -4251,6 +4265,7 @@ function loadSavedBookingFromWebsite() {
             {licenseUploaded && !currentRentalLicenseDocument && (
               <p className="document-on-file-note">Driver license on file. This rental only needs a fresh insurance declaration-page upload.</p>
             )}
+            {currentRental && RentalTools && <RentalTools mode="drivers" />}
             <UploadedDocuments
               documents={documentsForActiveRental}
               currentRental={currentRental}
@@ -4261,10 +4276,12 @@ function loadSavedBookingFromWebsite() {
               openAgreement={() => setAgreementModalOpen(true)}
               downloadSignedAgreement={() => downloadAgreement(currentRental)}
             />
+            {currentRental && RentalTools && <RentalTools mode="documents" />}
           </>
         )}
 
         {activeTab === 'payment' && <>
+          {currentRental && RentalTools && <RentalTools mode="tolls" />}
           {balanceConfirmationFailed && <p className="panel" role="alert">Payment confirmation is unavailable. Refresh the page to check Stripe before paying again. <button type="button" className="secondary-btn" onClick={() => window.location.reload()}>Check payment status</button></p>}
           {billingStatements.map(id => {
             const rental=rentals.find(r=>r.id===id);
@@ -6418,9 +6435,12 @@ function PreviewCheckout({
               <PreviewUploadCard title="Driver license" text="PDF, JPEG, PNG, or WebP up to 10 MB. Reused for future rentals." complete={licenseUploaded} busy={Boolean(documentUploadBusy.license)} progress={uploadProgress.license} onUpload={(event) => uploadDocument(event, 'license')} />
               <InsurancePacketUploader packet={insurancePacket} checkout saved={insuranceUploaded} busy={Boolean(documentUploadBusy.insurance)} progress={uploadProgress.insurance} onUpload={uploadInsurancePacket} />
             </div>
+            {currentRental && RentalTools && <RentalTools mode="drivers" />}
+            {currentRental && RentalTools && documentsComplete && <button type="button" className="preview-primary-button" onClick={() => setActiveSection('agreement')}>Continue to agreement</button>}
           </PreviewCheckoutSection>
 
           <PreviewCheckoutSection sectionKey="agreement" number="4" title="Rental agreement" summary={agreementSigned ? 'Agreement signed' : 'Review the terms and add your signature'} completed={agreementSigned} open={activeSection === 'agreement'} onOpen={() => setActiveSection('agreement')}>
+            {currentRental && RentalTools && !agreementSigned && <RentalTools mode="tolls" />}
             {agreementSigned
               ? <button className="preview-secondary-button" type="button" onClick={openAgreement}>View signed agreement</button>
               : contactStepCompleted && identityVerified && documentsComplete ? agreementForm : <p>Complete contact information, identity verification and driver documents before signing.</p>}
@@ -6428,7 +6448,7 @@ function PreviewCheckout({
 
           <PreviewCheckoutSection sectionKey="payment" number="5" title="Payment" summary={bill.items.length ? 'Total outstanding '+money(bill.outstanding) : paymentPaid ? 'Payment complete' : recovery.requestedAmount ? `Requested payment ${money(amountDue)}` : paymentPartiallyPaid ? `Remaining balance ${money(amountDue)}` : `Due today ${money(total)}`} completed={paymentPaid} open={activeSection === 'payment'} onOpen={() => setActiveSection('payment')}>
             <BookingExtras bill={bill}/>
-            {paymentPaid ? <p>Rental payment received.</p>
+            {RentalTools ? <RentalTools mode="payment"/> : paymentPaid ? <p>Rental payment received.</p>
               : bill.checking || bill.failed ? <p>{bill.failed ? 'Refresh your balance before paying.' : 'Checking your balance…'}</p>
               : !recovery.canPay ? <p>{recovery.message || 'Finish the earlier steps before paying.'}</p>
               : recovery.requestedAmount ? <button type="button" className="preview-primary-button" disabled={paymentSaving || checkoutExpired} onClick={openPayment}>Review requested payment · {money(amountDue)}</button>
@@ -6568,7 +6588,7 @@ function PreviewTripSummary({ bill, paymentPaid, requested, taxRate, reservation
       <div className="preview-trip-prices">
         <div><span>Rental</span><strong>{money(rentalTotal)}</strong></div>
         {tourism > 0 && <div><span>Connecticut tourism surcharge</span><strong>{money(tourism)}</strong></div>}
-        {Number(serviceFeeTotal) > tourism && <div><span>Booking fees</span><strong>{money(serviceFeeTotal-tourism)}</strong></div>}
+        {Number(serviceFeeTotal) > tourism && <div><span>{RentalTools ? 'Toll package' : 'Booking fees'}</span><strong>{money(serviceFeeTotal-tourism)}</strong></div>}
         <div><span>Estimated tax{taxRateSuffix(taxRate)}</span><strong>{Number.isFinite(taxAmount) ? money(taxAmount) : 'Quote pending'}</strong></div>
         <div><span>Refundable deposit{under25 ? ' (Age 21–24)' : ''}</span><strong>{depositWaived ? 'Waived' : money(securityDeposit)}</strong></div>
         {bill?.items.length ? <BookingExtras bill={bill}/> :
@@ -7531,6 +7551,7 @@ function prettyStatus(status) {
     none: 'No Active Rental',
     pending: 'Pending',
     pending_setup: 'Pending Setup',
+    ready_for_pickup: 'Ready for pickup',
     documents_needed: 'Documents Needed',
     document_review: 'Document Review',
     approved: 'Approved',
@@ -7698,6 +7719,7 @@ Signed Snapshot Generated: ${new Date().toISOString()}
 Renter Name: ${profile?.full_name || rental?.customer_name_snapshot || signatureName || 'Pending'}
 Pickup Date/Time: ${formatRentalDate(rental?.pickup_date || reservation?.pickupDate, rental?.pickup_time || reservation?.pickupTime)}
 Return Date/Time: ${formatRentalDate(rental?.return_date || reservation?.returnDate, rental?.return_time || reservation?.returnTime)}
+Address: ${profile?.address || "Pending"}
 Intended Vehicle Use: ${profile?.intended_vehicle_use || 'Pending'}
 Phone: ${profile?.phone || 'Pending'}
 Email: ${email || 'Pending'}
@@ -7728,7 +7750,7 @@ Drawn Signature Image: ${signatureImageData || extractSignatureImage(rental?.agr
 ------------------------------------------------------------
 `;
 
-  return `${details}\n${extensionAgreementDetails(approvedExtension, extensionVehicle, formatRentalDate, money)}\n${agreementText}`;
+  return `${details}\n${extensionAgreementDetails(approvedExtension, extensionVehicle, formatRentalDate, money)}\n${fillAddendum(agreementText,details,rental,profile,{rate:rentalPricingDetails(pricingPeriods,money), ...rental?.reviewAddendum})}`;
 }
 
 function extractSignatureImage(snapshot = '') {

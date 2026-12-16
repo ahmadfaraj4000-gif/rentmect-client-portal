@@ -1,0 +1,98 @@
+import React,{useState,useEffect} from 'react'
+import { Camera, Check, RotateCcw, Plus, ChevronDown } from 'lucide-react'
+import {views,complete,reportDefault,reportKey} from './rental.js'
+const parts={Exterior:['Front bumper','Hood','Windshield','Roof','Rear glass','Trunk','Rear bumper','Left front door','Left rear door','Right front door','Right rear door','Wheel','Mirror'],Interior:['Dashboard','Steering wheel','Driver seat','Passenger seat','Console','Rear bench','Floor','Headliner','Door panel']}
+export function Diagram({side,marks,place}){
+ const outside=side==='Exterior'
+ return <svg className="diagram" viewBox="0 0 640 308" role="img" aria-label={side+' condition diagram. Front on left.'} onClick={e=>{
+ if(!place)return
+ const el=e.currentTarget,p=new DOMPoint(e.clientX,e.clientY).matrixTransform(el.getScreenCTM().inverse())
+ const x=Math.max(0,Math.min(100,p.x/6.4)),y=Math.max(0,Math.min(100,p.y/3.08))
+ const wheel=(x>=17&&x<=30||x>=71&&x<=83)&&(y<=20||y>=79)
+ const area=outside?(wheel?11:x>=29&&x<=34&&(y<23||y>77)?12:(x<15?0:x<30?1:x>85?6:x>73?5:y<29?(x<50?9:10):y>71?(x<50?7:8):x<41?2:x<62?3:4)):(Math.hypot(p.x-166,p.y-210)<28?1:x<27?0:y<19||y>80?8:x<53&&y>44&&y<54?4:x<51?(y<50?3:2):x<61?6:5)
+ place({side,x,y,area:parts[side][area]})}}>
+ <g fill="#edf2f5" stroke="#708293" strokeWidth="2.5" strokeLinejoin="round">
+ <path d="M58 81Q71 52 137 51L467 48Q544 48 578 79Q602 106 597 184Q593 249 528 252L122 254Q61 253 50 208Q37 140 58 81Z"/>
+ {outside?<><g fill="#354554">{[113,455].flatMap(x=>[37,244].map(y=><rect key={x+y} x={x} y={y} width="76" height="22" rx="8"/>))}</g>
+ <path d="M75 97Q86 74 178 81L213 94L213 213L168 222Q100 226 75 207Z"/>
+ <path fill="#aec9d4" d="M185 79L269 92Q249 151 269 214L185 227Q152 151 185 79Z M414 89L483 80Q512 151 483 226L414 214Q434 150 414 89Z"/>
+ <path d="M270 94H411Q428 154 411 211H270Q253 155 270 94Z M489 80L548 90L559 202L489 226"/>
+ <path fill="#aec9d4" d="M202 69L448 64L409 83L268 84Z M203 236L449 238L410 221L264 221Z"/>
+ <path d="M326 51V84M326 221V253M210 68L205 28Q183 23 192 59Z M210 237L205 277Q183 282 192 245Z"/>
+ <path fill="#fff" d="M55 99Q65 68 107 65L85 91Z M56 204L85 213L107 240Q66 234 56 204Z"/>
+ <path fill="#ce4957" d="M563 76Q591 88 587 122L567 110Z M565 231Q591 214 587 184L567 195Z"/></>:<>
+ <rect x="100" y="67" width="65" height="170" rx="24" fill="#cfdae3"/><circle cx="166" cy="210" r="24" fill="none" strokeWidth="7"/>
+ {[64,169].map(y=><g key={y}><rect x="214" y={y} width="105" height="70" rx="18"/><rect x="294" y={y+8} width="30" height="54" rx="12" fill="#b9cbd6"/></g>)}
+ <rect x="191" y="141" width="146" height="21" rx="10"/><rect x="394" y="65" width="116" height="173" rx="22" fill="#cfdae3"/><path d="M393 120H510M393 180H510M478 65V238"/>
+ </>}
+ </g><g fontSize="19" fontWeight="600" textAnchor="middle" fill="#486459"><text x="320" y="30">Passenger side</text><text x="320" y="291">Driver side</text><text transform="translate(30,154) rotate(-90)">Front</text></g>
+ {marks.map((m,i)=>m.side===side&&<g key={m.id||'draft'} transform={'translate('+m.x*6.4+' '+m.y*3.08+')'}><circle r="15" fill={m.id?'#be2033':'#b76b00'} stroke="white" strokeWidth="3"/><text textAnchor="middle" fontSize="15" y="5" fill="white">{m.id?i+1:'+'}</text></g>)}</svg>
+}
+export function Report({report,admin,urls}){
+ return <><div className="photos">{views.map(v=>report.photos[v]&&<figure key={v}><img src={urls?urls[report.photos[v]]:report.photos[v]==='sample'?'/car.webp':'/file?role='+(admin?'admin':'customer')+'&id='+report.photos[v]}/><figcaption>{v}{report.photos[v]==='sample'?' · sample':''}</figcaption></figure>)}</div>
+ {['Exterior','Interior'].map(side=><div className="printBlock" key={side}><h3>{side}</h3><Diagram side={side} marks={report.marks}/></div>)}
+ {report.marks.map((m,i)=><p key={m.id}>{i+1}. {m.area} · {m.severity} · {m.note}</p>)}{report.clear&&<p>No visible damage reported</p>}
+ <p>{report.mileage} miles · {report.fuel} fuel · {report.signature?.name}</p></>
+}
+export default function Inspection({s,admin,run,FileInput,fields,live=false,urls}){
+ const [side,flip]=useState(!admin&&location.hash==='#interior'?'Interior':'Exterior'),[point,place]=useState(null)
+ const phase=s.stage==='On rent'||s.stage==='Returned'?'Return':'Pickup',role=admin?'admin':'customer'
+ const report=s.reports[reportKey(phase,role)]||reportDefault()
+ const customer=s.reports[reportKey(phase,'customer')]
+ useEffect(()=>{
+  if(admin||!['#pickup','#damage','#interior','#sign'].includes(location.hash))return
+  const target=document.getElementById(location.hash.slice(1)==='interior'?'damage':location.hash.slice(1))
+  if(target){const frame=requestAnimationFrame(()=>target.scrollIntoView({block:'start'}));return()=>cancelAnimationFrame(frame)}
+ },[admin,s.stage])
+ useEffect(()=>{
+  if(!admin && report.signature)document.getElementById('pickup')?.scrollIntoView({block:'start'})
+ },[admin,report.signature?.at])
+ const count=views.filter(v=>report.photos[v]).length
+ if(!s.paid)return <section className="box"><h2>Before pickup</h2><p>Complete the agreement and payment before staff starts your inspection.</p></section>
+ if(s.stage==='Paid')return <section className="box"><h2>Vehicle ready for inspection</h2><p>Take eight photos while parked. Mark damage and sign the condition report before leaving.</p>{admin?<button className="primary" onClick={()=>run('Pickup opened')}>Start pickup inspection</button>:<p>Ask staff to open your inspection.</p>}</section>
+ return <>
+ {phase==='Return'&&<section className="box"><h2>Pickup evidence</h2>{Object.entries(s.reports).filter(([k])=>k.startsWith('Pickup')).map(([k,r])=><details key={k}><summary>{k}</summary><Report report={r} admin={admin}/></details>)}</section>}
+ {admin&&<section className="box"><h2>Customer {phase.toLowerCase()} report</h2>
+ {customer?.signature?<Report report={customer} admin/>:<p>Waiting for customer submission.</p>}
+ {s.dropoff&&<p>Physical drop-off reported · {s.dropoff.note}</p>}
+ {phase==='Pickup'&&customer?.signature&&<form onSubmit={e=>{e.preventDefault();run('Vehicle released',{...fields(e),accepted:true})}}><label>Company representative<input required name="signature" placeholder="Full name"/></label><button className="primary">Countersign report & release vehicle</button></form>}
+ {phase==='Return'&&report.signature&&s.stage!=='Returned'&&<button onClick={()=>run('Return completed')}>Complete simulated return</button>}</section>}
+ <section className="box inspection-report" id="pickup"><div className="inspection-heading">
+ <h2>{phase} inspection</h2><span role="status">{count}/8 photos</span></div>
+ <div className="shot-progress" aria-hidden="true">{views.map(view=><i key={view} className={report.photos[view]?'done':''}/>)}</div>
+ {report.signature?<><p role="status">Signed by {report.signature.name} · {new Date(report.signature.at).toLocaleString()}. {phase==='Pickup'&&!admin&&!s.released?'Wait for staff to release the vehicle before leaving.':''}</p><Report report={report} admin={admin} urls={urls}/></>:s.stage==='Returned'?<p>Return closed.</p>:<>
+ <p>Park safely. Tap each view to take or upload a photo.</p>
+ <div className="photos shot-list">{views.map(v=>{
+  const photo=report.photos[v]
+  
+  return <figure key={v}>
+    <FileInput photo label={<>
+      {photo?<img alt="" src={urls?urls[photo]:photo==='sample'?'/car.webp':'/file?role='+role+'&id='+photo}/>:<Camera size={23} strokeWidth={1.8}/>}
+      <strong>{v}</strong>
+      <span>{photo&&<RotateCcw size={13}/>}{photo?'Retake':'Add photo'}</span>
+      {photo&&<b><Check size={13}/></b>}
+    </>} onFile={file=>run('Photo saved',{phase,view:v,file})}/>
+  </figure>
+ })}</div>
+ <a className="diagram-link" href="#damage">View vehicle diagram <ChevronDown size={18}/></a>
+ {!live&&count<8&&<button className="sample-photos" onClick={()=>run('Sample photos added',{phase})}>Use sample photos for missing views</button>}
+ <h2 id="damage">Vehicle condition</h2>
+ <p>{point?'Confirm the part and describe the damage.':'Tap the car to mark damage, then add a note.'}</p>
+ <div className="condition-switch">{Object.keys(parts).map(v=><button key={v} aria-pressed={side===v} disabled={!!point} onClick={()=>{flip(v);place(null)}}>{v}</button>)}</div>
+ <Diagram side={side} place={point?undefined:place} marks={point?[...report.marks,point]:report.marks}/>
+ {!point&&<button className="manual-marker" onClick={()=>place({side,x:50,y:50,area:parts[side][0]})}><Plus size={17}/>Add by component</button>}
+ {point&&<form key={point.x+'-'+point.y} onSubmit={async e=>{e.preventDefault();if(await run('Damage noted',{...point,phase,...fields(e)}))place(null)}}>
+ <div className="two"><label>Component<select name="area" defaultValue={point.area}>{parts[side].map(p=><option key={p}>{p}</option>)}</select></label><label>Severity<select name="severity"><option>Minor</option><option>Moderate</option><option>Major</option></select></label></div>
+ <label>Damage description<input name="note" placeholder="Example · scratch near handle" required/></label><button className="primary">Save marker</button> <button type="button" onClick={()=>place(null)}>Cancel</button></form>}
+ {report.marks.map((m,i)=><div key={m.id} className="row">{i+1}. {m.area} · {m.severity} · {m.note}<button onClick={()=>run('Mark removed',{phase,id:m.id})}>Remove</button></div>)}
+ {!point&&!report.marks.length&&<button className="clear-damage" aria-pressed={report.clear} onClick={()=>run('No damage reported',{phase})}>{report.clear&&<Check size={17}/>}No visible damage</button>}
+ <form id="sign" onSubmit={e=>{e.preventDefault();const v=fields(e);run('Inspection signed',{phase,...v,mileage:Number(v.mileage),accepted:true})}}>
+ <h2>Review &amp; sign</h2>
+ {count<8&&<p><a href="#pickup">Add {8-count} remaining {count===7?'photo':'photos'}</a> before signing.</p>}
+ {!report.clear&&!report.marks.length&&!point&&<p>Mark damage or confirm there is no visible damage.</p>}
+ {point&&<p>Save or cancel the current marker before signing.</p>}
+ <div className="two"><label>Odometer (mi)<input type="number" inputMode="numeric" min="1" name="mileage" required/></label><label>Fuel<select name="fuel"><option>Full</option><option>¾</option><option>½</option><option>¼</option><option>Empty</option></select></label></div>
+ <label>Electronic signature<input name="signature" autoComplete="name" placeholder="Type your full name" required/></label><label className="inline"><input required type="checkbox"/>I reviewed these photos and the vehicle condition. This is not an admission of fault.</label>
+ <button className="primary" disabled={!complete(report)||!!point}>Sign {phase.toLowerCase()} condition report</button></form></>}</section>
+ {!admin&&s.stage==='On rent'&&!s.dropoff&&<details className="box"><summary>Report physical drop-off without photos</summary><form onSubmit={e=>{e.preventDefault();run('Drop-off reported',fields(e))}}><label>Location, keys and reason<textarea required name="note"/></label><button>Notify staff in demo</button></form></details>}</>
+}
