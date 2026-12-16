@@ -2,8 +2,8 @@ export const views=['Front','Rear','Driver side','Passenger side','Front seats',
 export const plans={none:'Pay as you go',daily:'Daily',weekly:'Weekly',rental:'Entire rental'}
 export const dollars=c=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(c/100)
 export function allowance(code,days){
- if(!Number.isSafeInteger(days)||days<1||!Object.hasOwn(plans,code))throw Error('Invalid toll package')
- return {none:0,daily:999*days,weekly:2499*Math.ceil(days/7),rental:9999}[code]
+ if(!Number.isSafeInteger(days)||days<1||(code==='weekly'&&days!==7)||!Object.hasOwn(plans,code))throw Error('Invalid toll package')
+ return {none:0,daily:999*days,weekly:3999,rental:9999}[code]
 }
 export function reconcile(crossings,cap){
  const ids=new Map()
