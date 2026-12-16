@@ -1,3 +1,4 @@
+const Services = React.lazy(()=>import('./workspace/Services.jsx'));
 import { RentalTools } from './workspace/entry.js';
 import { fillAddendum } from './workspace/addendum.js';
 import { bookingRecovery } from './bookingRecovery.js';
@@ -730,6 +731,16 @@ function App() {
     return prioritizedRental;
   }, [rentals, pickupRentalId, resumeRentalId, adminBookingRentalId, checkoutIntent, reservationForm.vehicleId, reservationForm.pickupDate, reservationForm.returnDate, reservationForm.pickupTime, reservationForm.returnTime]);
 
+  const [authorized,setAuthorized]=useState(null)
+  useEffect(()=>{
+    const id=currentRental?.id
+    if(!id||currentRental.agreement_signed||RentalTools)return
+    let active=true
+    supabase.from('rental_services').select('details').eq('rental_id',id).eq('kind','driver').eq('status','approved').then(({data})=>{
+      if(active&&data)setAuthorized({id,drivers:data.map(d=>({...d.details,status:'Approved'}))})
+    })
+    return ()=>{active=false}
+  },[currentRental?.id,currentRental?.agreement_signed])
   const staffConfirmedApplies = currentRental?.booking_source === 'admin_manual';
   const phoneVerified = savedPhoneVerified && (profile?.phone_verification_method !== 'admin_in_person' || staffConfirmedApplies);
   const contactStepCompleted = Boolean(profile?.id && phoneVerified);
@@ -1156,8 +1167,8 @@ function App() {
     }
     refreshCharges();
     const timer = window.setInterval(refreshCharges,15000);
-    window.addEventListener('focus',refreshCharges);
-    return () => { active=false; window.clearInterval(timer); window.removeEventListener('focus',refreshCharges); };
+    window.addEventListener('rental-charge-added',refreshCharges);window.addEventListener('focus',refreshCharges);
+    return () => { active=false; window.clearInterval(timer); window.removeEventListener('rental-charge-added',refreshCharges);window.removeEventListener('focus',refreshCharges); };
   }, [currentRental?.id,session?.user?.id,portalDataReady,bookingPreviewCheckoutMode,activeTab,wizardOpen,paymentPaid]);
   const checkedCharges = chargeCheck?.id === currentRental?.id ? chargeCheck : null;
   const currentRentalAdditionalCharges = (checkedCharges?.rows || rentalCharges).filter((charge) =>
@@ -2732,7 +2743,7 @@ function loadSavedBookingFromWebsite() {
           pickupTime: rental.pickup_time || reservationForm.pickupTime,
           returnTime: rental.return_time || reservationForm.returnTime,
         },
-        rental,
+        rental: agreementRental(rental),
         approvedExtension: approvedUnpaidExtension,
         pricingPeriods: currentAccount?.pricing_periods,
         extensionVehicle: vehicles.find((item) => item.id === approvedUnpaidExtension?.replacement_vehicle_id),
@@ -3494,13 +3505,18 @@ function loadSavedBookingFromWebsite() {
     },
   ];
 
+  function agreementRental(r){
+    if(!r||RentalTools)return r
+    const packageCharge=currentRentalAdditionalCharges.find(c=>c.rental_id===r.id&&c.charge_type==='toll_package'&&c.status!=='waived')
+    return {...r,reviewAddendum:{drivers:authorized?.id===r.id?authorized.drivers:[],toll:packageCharge?[packageCharge.name,money(packageCharge.total_amount),packageCharge.description].join(' · '):null}}
+  }
   const agreementTextWithDetails = buildAgreementWithDetails({
     agreementText: AGREEMENT_TEXT,
     profile: { ...profile, ...profileForm },
     email: userEmail,
     vehicle: selectedVehicle || currentRental?.vehicles,
     reservation: reservationForm,
-    rental: currentRental,
+    rental: agreementRental(currentRental),
     approvedExtension: approvedUnpaidExtension,
     pricingPeriods: currentAccount?.pricing_periods,
     extensionVehicle: vehicles.find((item) => item.id === approvedUnpaidExtension?.replacement_vehicle_id),
@@ -4270,6 +4286,7 @@ function loadSavedBookingFromWebsite() {
             {licenseUploaded && !currentRentalLicenseDocument && (
               <p className="document-on-file-note">Driver license on file. This rental only needs a fresh insurance declaration-page upload.</p>
             )}
+          {currentRental && !RentalTools && <React.Suspense fallback={null}><Services key={currentRental.id} client={supabase} rental={currentRental} mode="drivers" /></React.Suspense>}
             {currentRental && RentalTools && <RentalTools mode="drivers" />}
             <UploadedDocuments
               documents={documentsForActiveRental}
@@ -4286,6 +4303,7 @@ function loadSavedBookingFromWebsite() {
         )}
 
         {activeTab === 'payment' && <>
+          {currentRental && !RentalTools && <React.Suspense fallback={null}><Services key={currentRental.id} client={supabase} rental={currentRental} mode="tolls" /></React.Suspense>}
           {currentRental && RentalTools && <RentalTools mode="tolls" />}
           {balanceConfirmationFailed && <p className="panel" role="alert">Payment confirmation is unavailable. Refresh the page to check Stripe before paying again. <button type="button" className="secondary-btn" onClick={() => window.location.reload()}>Check payment status</button></p>}
           {billingStatements.map(id => {
@@ -6440,11 +6458,13 @@ function PreviewCheckout({
               <PreviewUploadCard title="Driver license" text="PDF, JPEG, PNG, or WebP up to 10 MB. Reused for future rentals." complete={licenseUploaded} busy={Boolean(documentUploadBusy.license)} progress={uploadProgress.license} onUpload={(event) => uploadDocument(event, 'license')} />
               <InsurancePacketUploader packet={insurancePacket} checkout saved={insuranceUploaded} busy={Boolean(documentUploadBusy.insurance)} progress={uploadProgress.insurance} onUpload={uploadInsurancePacket} />
             </div>
+          {currentRental && !RentalTools && <React.Suspense fallback={null}><Services key={currentRental.id} client={supabase} rental={currentRental} mode="drivers" /></React.Suspense>}
             {currentRental && RentalTools && <RentalTools mode="drivers" />}
             {currentRental && RentalTools && documentsComplete && <button type="button" className="preview-primary-button" onClick={() => setActiveSection('agreement')}>Continue to agreement</button>}
           </PreviewCheckoutSection>
 
           <PreviewCheckoutSection sectionKey="agreement" number="4" title="Rental agreement" summary={agreementSigned ? 'Agreement signed' : 'Review the terms and add your signature'} completed={agreementSigned} open={activeSection === 'agreement'} onOpen={() => setActiveSection('agreement')}>
+          {currentRental && !RentalTools && !agreementSigned && <React.Suspense fallback={null}><Services key={currentRental.id} client={supabase} rental={currentRental} mode="tolls" /></React.Suspense>}
             {currentRental && RentalTools && !agreementSigned && <RentalTools mode="tolls" />}
             {agreementSigned
               ? <button className="preview-secondary-button" type="button" onClick={openAgreement}>View signed agreement</button>
@@ -7957,7 +7977,10 @@ if (phoneReturn) {
 }
 const portalRoot = document.getElementById('root');
 portalRoot.tabIndex = -1;
-createRoot(portalRoot).render(<>
+const Invitation=lazy(()=>import('./workspace/Invitation.jsx'))
+const inviteToken=entryParams.has('documents')?location.hash.slice(1):null
+if(inviteToken!==null)history.replaceState({},'','?documents=1')
+createRoot(portalRoot).render(inviteToken!==null?<Suspense fallback={<LoadingScreen/>}><Invitation token={inviteToken}/></Suspense>:<>
   <a className="portal-skip-link" href="#root">Skip to portal content</a>
   <PortalErrorBoundary><Suspense fallback={<LoadingScreen />}>{(entryParams.has('identityPhone') || phoneReturn) ? <IdentityPhonePage returned={phoneReturn} /> : entryParams.has('merchant') ? <MerchantPortal /> : <App />}</Suspense></PortalErrorBoundary>
   <PortalComplianceLayer />
