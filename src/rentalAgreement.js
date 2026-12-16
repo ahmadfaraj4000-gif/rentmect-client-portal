@@ -127,7 +127,7 @@ Renter shall be responsible for all violations, tickets, and toll charges incurr
 Company may transfer liability or charge the Renter directly, including administrative fees.
 
 OPTIONAL TOLL PACKAGES (DECEMBER 16, 2026)
-Without a paid package, the Renter pays tolls and applicable administrative fees as incurred. A selected package appears as a separate charge for this rental. Daily costs $9.99 per booked day for all booked days. Weekly costs $24.99 and is available only for a seven-day rental. Whole rental costs $99.99 for the rental.
+Without a paid package, the Renter pays tolls and applicable administrative fees as incurred. A selected package appears as a separate charge for this rental. Daily costs $9.99 per booked day for all booked days. Weekly costs $39.99 and is available only for a seven-day rental. Whole rental costs $99.99 for the rental.
 Once the package is paid, its price is the total amount of tolls covered for this rental. Each TollSpot crossing matched and posted to the rental reduces the available balance by the actual toll amount. A covered crossing has no additional toll or administrative charge.
 If tolls exceed the package balance, the Renter pays only the uncovered portion of the crossing plus a one-time $9.99 administrative fee per rental. The Renter pays subsequent tolls in full without another package overage fee. This applies to tolls incurred during the rental even if they post after return.
 

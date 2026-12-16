@@ -19,7 +19,15 @@ test('current agreement includes 250 miles per rental day', () => {
 });
 
 test('toll terms state package limits, excess and the one-time fee', () => {
-  for (const clause of ['Daily costs $9.99', 'Weekly costs $24.99', 'only for a seven-day rental', 'Whole rental costs $99.99', 'one-time $9.99 administrative fee per rental', 'only the uncovered portion', 'without another package overage fee']) {
+  for (const clause of ['Daily costs $9.99', 'Weekly costs $39.99', 'only for a seven-day rental', 'Whole rental costs $99.99', 'one-time $9.99 administrative fee per rental', 'only the uncovered portion', 'without another package overage fee']) {
     assert.ok(AGREEMENT_TEXT.includes(clause), clause)
   }
+})
+
+test('weekly credit requires exactly seven days, including in the booking review', async () => {
+  const {allowance} = await import('./workspace/rental.js')
+  assert.equal(allowance('weekly', 7), 3999)
+  for (const days of [1, 6, 8, 10, 14]) assert.throws(() => allowance('weekly', days))
+  assert.equal(allowance('daily', 10), 9990)
+  assert.equal(allowance('rental', 10), 9999)
 })
