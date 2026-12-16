@@ -1,0 +1,7 @@
+.toll-credit-panel{display:grid;gap:8px;padding:14px 16px;margin:12px 0;background:#f3f9f5;border:1px solid #c7dfd1;border-radius:12px;color:#173e2e;font-size:14px;min-width:0}
+.toll-credit-panel>header{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.toll-credit-panel>header>button{background:white;border:1px solid #adcbb9;border-radius:8px;color:#145637;font:inherit;font-weight:600;padding:8px 12px;min-height:40px;cursor:pointer}
+.toll-credit-panel>strong{font-size:20px;color:#145637}
+.toll-credit-panel>small{font-size:13px;line-height:1.5}
+.toll-credit-panel>meter{width:100%;height:14px;accent-color:#156440}
+.toll-credit-panel>meter::-webkit-meter-optimum-value{background:#156440}
