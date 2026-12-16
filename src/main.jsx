@@ -1,3 +1,4 @@
+import {TollBalance} from './TollBalance.jsx'
 const Services = React.lazy(()=>import('./workspace/Services.jsx'));
 import { RentalTools } from './workspace/entry.js';
 import { fillAddendum } from './workspace/addendum.js';
@@ -4320,6 +4321,7 @@ function loadSavedBookingFromWebsite() {
         )}
 
         {activeTab === 'payment' && <>
+          <TollBalance client={supabase} charges={currentRentalAdditionalCharges} money={money}/>
           {currentRental && !RentalTools && <React.Suspense fallback={null}><Services key={currentRental.id} client={supabase} rental={currentRental} mode="tolls" /></React.Suspense>}
           {currentRental && RentalTools && <RentalTools mode="tolls" />}
           {balanceConfirmationFailed && <p className="panel" role="alert">Payment confirmation is unavailable. Refresh the page to check Stripe before paying again. <button type="button" className="secondary-btn" onClick={() => window.location.reload()}>Check payment status</button></p>}
@@ -4376,11 +4378,15 @@ function loadSavedBookingFromWebsite() {
               <div className="additional-charge-list">
                 <h4>Additional rental charges</h4>
                 <p className="muted">Tolls, add-ons, or other charges added by Rent Me CT appear here with their exact tax and payment status.</p>
-                {currentRentalAdditionalCharges.map((charge) => <div className="invoice-row" key={charge.id}>
-                  <span>{charge.name}{charge.description ? ` — ${charge.description}` : ''}<small>Rental {String(charge.rental_id).slice(0, 8).toUpperCase()} • {prettyStatus(charge.status)}</small></span>
-                  <strong>{money(['pending', 'failed', 'checkout_open'].includes(charge.status) ? additionalChargeBalance(charge) : charge.total_amount)}{charge.allocation_managed && <small>{money(charge.total_amount)} original · {money(additionalChargeBalance(charge))} remaining</small>}</strong>
+                {currentRentalAdditionalCharges.map((charge) => {
+                  const breakdown = charge.source_type==='tollspot' && charge.description?.split(' • Toll $').at(1)
+                  const description = breakdown ? 'Toll $'+breakdown : charge.description
+                  const waivedToll = breakdown && charge.status==='waived'
+                  return <div className="invoice-row" key={charge.id}>
+                  <span>{charge.name}{description ? ` — ${description}` : ''}<small>Rental {String(charge.rental_id).slice(0, 8).toUpperCase()} • {waivedToll ? 'No additional charge' : prettyStatus(charge.status)}</small></span>
+                  <strong>{money(waivedToll ? 0 : ['pending', 'failed', 'checkout_open'].includes(charge.status) ? additionalChargeBalance(charge) : charge.total_amount)}{charge.allocation_managed && <small>{money(charge.total_amount)} original · {money(additionalChargeBalance(charge))} remaining</small>}</strong>
                   {currentRental?.merchant_id && ['pending', 'failed', 'checkout_open'].includes(charge.status) && <button className="secondary-btn" type="button" onClick={() => payAdditionalRentalCharge(charge)} disabled={paymentSaving || Boolean(livePayment?.requestId || charge.payment_receipt_id || charge.external_toll_receipt_id || charge.checkout_creation_token)}>{paymentSaving ? 'Opening…' : 'Pay charge'}</button>}
-                </div>)}
+                </div>})}
               </div>
             )}
             <div className="agreement-status-box">

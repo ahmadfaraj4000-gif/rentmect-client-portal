@@ -54,15 +54,14 @@ export default function Services({client,rental,admin=false,mode,onDrivers,count
   {rows&&(toll?rows.name?<div className="toll-receipt" role="status">
    <strong>Additional charges</strong>
    <div><span>{rows.name}</span><b>{money(rows.amount)}</b></div>
-   <small>{rows.status==='paid'?'Paid · Toll credit active':rows.status==='pending'?'Added to your balance. Credit starts after payment.':'Payment status · '+String(rows.status).replaceAll('_',' ')}</small>
+   <small>{rows.status==='paid'?'Paid · See toll credit for your balance':rows.status==='pending'?'Added to your balance. Credit starts after payment.':'Payment status · '+String(rows.status).replaceAll('_',' ')}</small>
   </div>:!rows.eligible?<p>Packages are available before pickup and checkout.</p>:<>
    <fieldset className="toll-options" disabled={busy}>
     <legend>Toll credit for {rows.days} booked {rows.days===1?'day':'days'}</legend>
     {['Whole rental','Daily','Weekly',''].map(key=>{
-      if(key&&rows.prices[key]==null)return null
-      const weeks=Math.ceil(rows.days/7)
+      if(key&&(rows.prices[key]==null || (key==='Weekly' && rows.days!==7)))return null
       const detail=key==='Daily'?'$9.99 × '+rows.days+(rows.days===1?' day':' days'):
-        key==='Weekly'?'$24.99 × '+weeks+(weeks===1?' started week':' started weeks'):
+        key==='Weekly'?'One 7-day rental':
         key?'One fixed price for your entire rental':'No prepaid credit'
       return <label key={key} className={'toll-choice'+(key==='Whole rental'?' featured':'')}>
         <input type="radio" name={'toll-'+rid} checked={plan===key} onChange={()=>{pick(key);accept(false)}}/>
@@ -71,7 +70,7 @@ export default function Services({client,rental,admin=false,mode,onDrivers,count
       </label>
     })}
    </fieldset>
-   <p>Each paid package gives you its price in toll credit. If tolls exceed your credit, you pay the difference plus one $9.99 administration fee per rental.</p>
+   <p>Weekly is available for exactly 7 rental days. Each paid package gives you its price in toll credit. If tolls exceed your credit, you pay the difference plus one $9.99 administration fee per rental.</p>
    {plan&&<div className="toll-confirm">
     <label><input type="checkbox" disabled={busy} checked={accepted} onChange={e=>accept(e.target.checked)}/><span>{admin?'Customer authorized':'I accept'} the {money(rows.prices[plan])} charge and the excess toll terms.</span></label>
     <button type="button" disabled={!accepted||busy} onClick={()=>run(buy)}>Add {money(rows.prices[plan])} to balance</button>
