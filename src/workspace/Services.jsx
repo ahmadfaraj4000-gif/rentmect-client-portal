@@ -32,6 +32,7 @@ export default function Services({client,rental,admin=false,mode,onDrivers,count
   try{await fn()}catch(e){warn(e.message||'Refresh and try again.')}finally{lock(false)}
  }
  const load=async()=>{const data=await result(toll?client.rpc('rental_toll_plan',{rid}):client.from('rental_services').select('*').eq('rental_id',rid).eq('kind','driver').order('created_at'))
+  if(toll){pick('');accept(false)}
   set(data)
   if(!toll)onDrivers?.(data.filter(d=>d.status!=='rejected').map(d=>({name:d.details.name,status:d.status})))
  }
@@ -44,19 +45,37 @@ export default function Services({client,rental,admin=false,mode,onDrivers,count
  }
  async function buy(){
   set(await result(client.rpc('rental_toll_plan',{rid,choice:plan,expected:rows.prices[plan]})))
-  window.dispatchEvent(new Event('rental-charge-added'))
+  window.dispatchEvent(new CustomEvent('rental-charge-added',{detail:rid}))
  }
  return <details className="rental-service" onToggle={e=>{if(e.target===e.currentTarget){expand(e.currentTarget.open);if(e.currentTarget.open)run(load)}}}>
   <summary>{toll?'Toll packages':'Additional drivers'} · {toll&&rows?.name?rows.name:pending?pending+' pending review':count?count+' on file':'Optional'}</summary>
   {error&&<div role="alert">{error} <button type="button" onClick={()=>run(load)}>Refresh</button></div>}
   {busy&&<p role="status">Working…</p>}
-  {rows&&(toll?rows.name?<p>{rows.name} · {money(rows.amount)} · {rows.status}. See rental charges for payment.</p>:!rows.eligible?<p>Packages are available before pickup and checkout.</p>:<>
-   <p>Pay as you go by default. Each package gives you its price in prepaid toll credit once paid. Excess tolls incur one $9.99 administration fee per rental.</p>
-   <label>Package for {rows.days} booked days<select value={plan} onChange={e=>{pick(e.target.value);accept(false)}}>
-    <option value="">Pay as you go</option>{Object.entries(rows.prices).map(([k,v])=><option key={k} value={k}>{k} {k==='Daily'?'($9.99/day)':k==='Weekly'?'($24.99/started week)':''} · {money(v)}</option>)}
-   </select></label>
-   {plan&&<><label className="rs-consent"><input type="checkbox" checked={accepted} onChange={e=>accept(e.target.checked)}/>{admin?'Customer authorized':'I accept'} this charge and excess terms.</label>
-   <button type="button" disabled={!accepted||busy} onClick={()=>run(buy)}>Add {money(rows.prices[plan])} to balance</button></>}
+  {rows&&(toll?rows.name?<div className="toll-receipt" role="status">
+   <strong>Additional charges</strong>
+   <div><span>{rows.name}</span><b>{money(rows.amount)}</b></div>
+   <small>{rows.status==='paid'?'Paid · Toll credit active':rows.status==='pending'?'Added to your balance. Credit starts after payment.':'Payment status · '+String(rows.status).replaceAll('_',' ')}</small>
+  </div>:!rows.eligible?<p>Packages are available before pickup and checkout.</p>:<>
+   <fieldset className="toll-options" disabled={busy}>
+    <legend>Toll credit for {rows.days} booked {rows.days===1?'day':'days'}</legend>
+    {['Whole rental','Daily','Weekly',''].map(key=>{
+      if(key&&rows.prices[key]==null)return null
+      const weeks=Math.ceil(rows.days/7)
+      const detail=key==='Daily'?'$9.99 × '+rows.days+(rows.days===1?' day':' days'):
+        key==='Weekly'?'$24.99 × '+weeks+(weeks===1?' started week':' started weeks'):
+        key?'One fixed price for your entire rental':'No prepaid credit'
+      return <label key={key} className={'toll-choice'+(key==='Whole rental'?' featured':'')}>
+        <input type="radio" name={'toll-'+rid} checked={plan===key} onChange={()=>{pick(key);accept(false)}}/>
+        <span>{key==='Whole rental'&&<small>Recommended</small>}<strong>{key||'Pay as you go'}</strong><span>{detail}</span></span>
+        <b>{key?money(rows.prices[key]):'$0 upfront'}</b>
+      </label>
+    })}
+   </fieldset>
+   <p>Each paid package gives you its price in toll credit. If tolls exceed your credit, you pay the difference plus one $9.99 administration fee per rental.</p>
+   {plan&&<div className="toll-confirm">
+    <label><input type="checkbox" disabled={busy} checked={accepted} onChange={e=>accept(e.target.checked)}/><span>{admin?'Customer authorized':'I accept'} the {money(rows.prices[plan])} charge and the excess toll terms.</span></label>
+    <button type="button" disabled={!accepted||busy} onClick={()=>run(buy)}>Add {money(rows.prices[plan])} to balance</button>
+   </div>}
   </>:<>
    <p>{admin?'Review both documents and verify coverage before approving a driver. Approval applies to this rental only.':'Only approved drivers may drive. Upload a license and proof of coverage for each person.'}</p>
    {rows.map(({id,details:d,status})=><article key={id}><strong>{d.name} · {status}</strong>

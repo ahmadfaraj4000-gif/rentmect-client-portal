@@ -24,3 +24,23 @@ details.rental-service[open]>summary:after,.rental-service details[open]>summary
 .rs-packet[hidden]{display:none!important}
 .rs-packet>label:not(.rs-choice){margin-top:16px}
 .rs-packet iframe{margin:16px 0;border:0}
+.rental-service .toll-options{border:0;padding:0;margin:12px 0;min-width:0;display:grid;gap:8px}
+.toll-options legend{padding:0 0 10px;font-weight:650}
+.rental-service label.toll-choice{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:10px;align-items:center;background:white;border:1px solid #cfdfd6;border-radius:12px;padding:12px;cursor:pointer;line-height:1.35;margin:0;text-align:left;color:#173e2c}
+.rental-service label.toll-choice.featured{border-color:#44966a;background:#e6f6ed;padding-block:16px}
+.rental-service label.toll-choice:has(input:checked){box-shadow:inset 0 0 0 1px #155638;border-color:#155638}
+.rental-service .toll-choice input[type=radio],.rental-service .toll-confirm input[type=checkbox]{appearance:auto;margin:0;width:19px;height:19px;accent-color:#155638;padding:0;flex-shrink:0}
+.toll-choice>span{display:grid;gap:3px}
+.toll-choice>span>span,.toll-receipt small{font-size:13px;font-weight:450;color:#476255}
+.toll-choice small{justify-self:start;border-radius:6px;background:#155638;color:white;padding:3px 7px;font-size:11px;font-weight:650}
+.toll-choice strong,.toll-choice b{font-size:15px;color:#153d29}
+.toll-choice.featured b{font-size:18px}
+.toll-confirm{border-top:1px solid #cfdfd6;padding-top:12px}
+.rental-service .toll-confirm label,.toll-receipt div{display:flex;align-items:flex-start;gap:10px}
+.rental-service .toll-confirm button{width:100%;margin:12px 0 0}
+.toll-receipt{background:white;padding:14px;border-radius:10px;margin-top:10px}
+.toll-receipt div{justify-content:space-between;margin:6px 0}
+@media(max-width:420px){
+ .rental-service label.toll-choice{grid-template-columns:20px minmax(0,1fr);gap:4px 10px}
+ .toll-choice b{grid-column:2}
+}
