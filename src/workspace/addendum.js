@@ -14,18 +14,23 @@ export function fillAddendum(terms, details, rental = {}, profile = {}, extra = 
   const i=terms.indexOf('\nSIGNATURES\n')
   if(i<0 || !terms.includes('\nRENTAL ADDENDUM\n'))return terms
   const acknowledgement = name==='Pending' ? 'Awaiting renter signature' : name+' · '+date
-  return terms.slice(0,i)+`
+  const tax=[...fields].find(([k])=>k.startsWith('Tax Amount'))?.[1]
+  const location=[profile.city,profile.state,profile.zip_code||profile.zip].map(clean).filter(Boolean).join(' ')
+  const travel=clean(extra.travel)||'No travel decision recorded. Confirm with Rent Me CT before interstate travel.'
+  const prefix=terms.slice(0,i).replace('Out-of-state travel is:\n[ ] Permitted\n[ ] Prohibited','Out-of-state travel: '+travel)
+  const signatures=extra.paper ? terms.slice(i,terms.indexOf('\nRENTMECT\nRENTAL ADDENDUM',i)) :`
 SIGNATURES
 Renter’s Signature: ${acknowledgement}
 Company Representative: ${clean(extra.representative)||'Awaiting countersignature'}
-
+`
+  return prefix+signatures+`
 RENTMECT
 RENTAL ADDENDUM
 This Addendum is incorporated into and governed by the Master Vehicle Rental Agreement.
 
 RENTER INFORMATION
 Full Legal Name: ${get('Renter Name')}
-Address: ${clean(profile.address)||get('Address')}
+Address: ${clean(profile.address)||get('Address')}${location?' · '+location:''}
 Phone: ${get('Phone')}
 Email: ${get('Email')}
 Driver’s License: ${license.join(' · ')||'See license record'}
@@ -38,7 +43,7 @@ Model: ${get('Model')}
 Year: ${get('Year')}
 VIN: ${get('VIN')}
 License Plate: ${get('License Plate')}
-Odometer Out: ${rental?.starting_mileage ?? 'See pickup condition report'}
+Odometer Out: ${rental?.starting_mileage ?? rental?.mileage_out ?? 'See pickup condition report'}
 
 RENTAL TERM
 Rental Start: ${get('Pickup Date/Time')}
@@ -49,22 +54,24 @@ PRICING & FEES
 ${get('Daily Rate')!=='Not recorded' ? 'Daily Rate: '+get('Daily Rate') : clean(extra.rate)||'See agreed pricing periods above'}
 Young Driver Fee: ${get('Under-25 Rental Markup')}
 Mileage: ${get('Mileage Policy')}
+Base Rental Total: ${get('Base Rental Total')}
+Connecticut Tourism Surcharge: ${get('Connecticut Tourism Surcharge')}
 Service fees: ${fee(rental?.service_fee_total)}
 Promotion: ${get('Promotion Discount')}
 Reservation discount: ${get('Manual Reservation Discount')}
 Rental Total: ${get('Rental Total')}
-Tax: ${fee(rental?.tax_amount)}
+Tax: ${tax||fee(rental?.tax_amount)}
 Security Deposit: ${get('Security Deposit')}
 Toll package: ${clean(extra.toll)||'See applicable toll terms'}
 
 OUT-OF-STATE TRAVEL
-${clean(extra.travel)||'Subject to the signed travel terms and written permissions.'}
+${travel}
 
 ADDITIONAL AUTHORIZED DRIVERS
-${drivers.map(d=>clean(d.name)+' · License '+clean(d.license)).join('\n')||'See separately approved driver authorizations, if any.'}
+${drivers.map(d=>[clean(d.name),'License '+clean(d.license),clean(d.state),clean(d.expiry)].filter(Boolean).join(' · ')).join('\n')||'See separately approved driver authorizations, if any.'}
 
 ACKNOWLEDGMENT
 Renter acknowledges and agrees to all terms of the Master Agreement.
-Renter Signature: ${acknowledgement}
-Company Representative: ${clean(extra.representative)||'Awaiting countersignature'}`
+${extra.paper ? terms.slice(terms.lastIndexOf('Renter Signature:')) : `Renter Signature: ${acknowledgement}
+Company Representative: ${clean(extra.representative)||'Awaiting countersignature'}`}`
 }
