@@ -70,7 +70,7 @@ export default function Services({client,rental,admin=false,mode,onDrivers,count
       </label>
     })}
    </fieldset>
-   <p>Weekly is available for exactly 7 rental days. Each paid package gives you its price in toll credit. If tolls exceed your credit, you pay the difference plus one $9.99 administration fee per rental.</p>
+   <p>Weekly is available for exactly 7 rental days. Each paid package gives you its price in toll credit. Credit is used when staff confirm a toll charge. If tolls exceed your credit, you pay the difference plus one $9.99 administration fee per rental.</p>
    {plan&&<div className="toll-confirm">
     <label><input type="checkbox" disabled={busy} checked={accepted} onChange={e=>accept(e.target.checked)}/><span>{admin?'Customer authorized':'I accept'} the {money(rows.prices[plan])} charge and the excess toll terms.</span></label>
     <button type="button" disabled={!accepted||busy} onClick={()=>run(buy)}>Add {money(rows.prices[plan])} to balance</button>
