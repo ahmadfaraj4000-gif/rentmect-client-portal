@@ -29,3 +29,24 @@ test('request instructions change once the agreement has been signed',()=>{
   assert.match(bookingRecovery({...link,signed:false}).message,/Finish/);
   assert.match(bookingRecovery(link).message,/Review the requested amount/);
 });
+
+import { independentPayment, hostedStripeUrl } from './bookingRecovery.js';
+test('verified clients can pay existing reservations while documents remain due',()=>{
+ const rental={id:'r',status:'documents_needed',payment_status:'pending',rental_total:150};
+ const independent=independentPayment(rental);
+ const state={...ready,independent,documents:false,signed:false};
+ assert.equal(bookingRecovery(state).canPay,true);
+ assert.equal(bookingRecovery(state).next,'documents');
+ for(const key of ['identity','contact'])assert.equal(bookingRecovery({...state,[key]:false}).canPay,false);
+ assert.equal(bookingRecovery({...state,paid:true}).canPay,false);
+ assert.equal(bookingRecovery({...state,status:{pending:true}}).canPay,false);
+ assert.equal(bookingRecovery({...state,status:{pending:true,resumable:true,amount:1234}}).canPay,true);
+ for(const patch of [{id:null},{status:'cancelled'},{payment_status:'paid'},{merchant_id:'m'}])
+   assert.equal(independentPayment({...rental,...patch}),false);
+});
+test('resume the hosted staff checkout without replacing it or redirecting to a booking page',()=>{
+ const url='https://checkout.stripe.com/c/pay/cs_test';
+ assert.equal(hostedStripeUrl({hostedCheckout:true,url}),url);
+ assert.equal(hostedStripeUrl({clientSecret:'test'}),null);
+ assert.throws(()=>hostedStripeUrl({hostedCheckout:true,url:'https://login.rentmect.com/'}));
+});

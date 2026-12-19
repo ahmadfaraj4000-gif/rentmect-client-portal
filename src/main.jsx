@@ -2,7 +2,7 @@ import {TollBalance} from './TollBalance.jsx'
 const Services = React.lazy(()=>import('./workspace/Services.jsx'));
 import { RentalTools } from './workspace/entry.js';
 import { fillAddendum } from './workspace/addendum.js';
-import { bookingRecovery } from './bookingRecovery.js';
+import { bookingRecovery, hostedStripeUrl, independentPayment } from './bookingRecovery.js';
 import { isDesktopIdentityDevice, identityPhoneRequest } from './identityPhone.js';
 import { BookingEmail, PhoneAccess, PhoneChoices, PhoneEnrollment } from './PhoneAccess.jsx';
 import { usLoginPhone } from './phoneAccess.js';
@@ -1100,7 +1100,7 @@ function App() {
         notify(data.payment==='paid' ? 'Payment received. No further booking payment is needed.'
           : bookingRequestId && data.requestId!==bookingRequestId ? 'This payment link has changed or expired. Please request an updated link.'
           : data.pending ? 'Your payment is still open. If you just paid, wait for confirmation.'
-          : data.requestId ? 'Your payment request is available. Review it after finishing the booking steps.'
+          : data.requestId ? 'Your payment request is available in the Payment section.'
           : 'No payment is processing. You can continue your booking.');
       }
     } catch {
@@ -1366,7 +1366,8 @@ function App() {
 
   useEffect(() => {
     if (!(resumeRentalId || adminBookingClaimed || (cars2BookingHandoff && bookingPreviewCheckoutMode)) || !portalDataReady || !currentRental?.id) return;
-    if (!contactStepCompleted) setPreviewCheckoutSection('contact');
+    if (initialUrlParams.get('section')==='payment' && !paymentPaid && contactStepCompleted && identityVerified) setPreviewCheckoutSection('payment');
+    else if (!contactStepCompleted) setPreviewCheckoutSection('contact');
     else if (!identityVerified) setPreviewCheckoutSection('identity');
     else if (!licenseUploaded || !insuranceUploaded || (RentalTools && !agreementSigned && window.location.hash === '#drivers')) setPreviewCheckoutSection('documents');
     else if (!agreementSigned) setPreviewCheckoutSection('agreement');
@@ -3065,10 +3066,12 @@ function loadSavedBookingFromWebsite() {
     window.open(url, '_blank', 'noopener,noreferrer');
   }
 
-  function resumeReservation(rentalId = currentRental.id) {
+  function resumeReservation(rentalId = currentRental.id, payment = false) {
+    if (!rentalId) return;
     const url = new URL(window.location.pathname, window.location.origin);
     url.searchParams.set('preview','1');
     url.searchParams.set('resumeRental',rentalId);
+    if (payment) url.searchParams.set('section','payment');
     window.location.assign(url.toString());
   }
 
@@ -3257,9 +3260,10 @@ function loadSavedBookingFromWebsite() {
       return;
     }
 
-    if (!targetExtension && (!contactStepCompleted || !identityVerified || !licenseUploaded || !insuranceUploaded || !agreementSigned)) {
+    const independent = independentPayment(rental, livePayment) && !isBookingFlowTestVehicle(rental?.vehicles);
+    if (!targetExtension && (!contactStepCompleted || !identityVerified || (!independent && (!licenseUploaded || !insuranceUploaded || !agreementSigned)))) {
       setPaymentSaving(false);
-      notify('Complete phone verification, Stripe Identity, license, insurance, and the rental agreement before payment.');
+      notify(independent ? 'Verify your phone and identity before payment.' : 'Complete the remaining booking steps before payment.');
       setWizardStep(getNextGuidedStep());
       setWizardOpen(true);
       return;
@@ -3292,7 +3296,7 @@ function loadSavedBookingFromWebsite() {
 
     if (presentation !== 'inline' && bill.combinedBookingCents) {
       setPaymentSaving(false);
-      return resumeReservation(rental.id);
+      return resumeReservation(rental.id,true);
     }
     if (presentation !== 'inline' && rental && [rental.rental_total,rental.tax_amount,rental.security_deposit,rental.service_fee_total].some(value=>Number(value)>0)) {
       setPaymentSaving(false);
@@ -3349,6 +3353,8 @@ function loadSavedBookingFromWebsite() {
       return;
     }
 
+    const hosted = hostedStripeUrl(data);
+    if (hosted) { window.location.assign(hosted); return; }
     if (presentation==='inline' && data?.clientSecret && data?.sessionId && data?.publishableKey) {
       successUrl.searchParams.set('session_id',data.sessionId);
       return {...data,confirmationUrl:successUrl.toString()};
@@ -3562,7 +3568,7 @@ function loadSavedBookingFromWebsite() {
   }
   function openStatementCheckout(target,rentalId) {
     if(target.type==='balance')setBalancePayment({rentalId,items:target.items,staffRequest:target.staffRequest});
-    if (target.type === 'rental' && rentalId === currentRental?.id && bill.combinedBookingCents) return resumeReservation(rentalId);
+    if (target.type === 'rental' && rentalId === currentRental?.id && bill.combinedBookingCents) return resumeReservation(rentalId,true);
     openAccountPayment(target.type,target.id,rentalId);
   }
 
@@ -4412,7 +4418,7 @@ function loadSavedBookingFromWebsite() {
                 <button className="secondary-btn" type="button" onClick={() => { setActiveTab('overview'); setTripManagerOpen(true); }}>Open Approved Extension</button>
               </div>
             )}
-            {!approvedUnpaidExtension && <button className="primary-btn big-action" onClick={currentRental && !currentRental.merchant_id ? () => resumeReservation() : startStripeCheckout} disabled={paymentSaving || checkoutExpired || paymentPaid}>
+            {!approvedUnpaidExtension && <button className="primary-btn big-action" onClick={currentRental && !currentRental.merchant_id ? () => resumeReservation(currentRental.id,true) : startStripeCheckout} disabled={paymentSaving || checkoutExpired || paymentPaid}>
               <CreditCard size={18} /> {paymentPaid ? 'Payment Complete' : paymentSaving ? 'Loading payment methods…' : bookingAmountDue > 0 ? `Continue to payment · ${money(bookingAmountDue)}` : 'Complete booking'}
             </button>}
           </section>
@@ -4694,6 +4700,8 @@ function AccountPaymentPage({type,id,rentalId,email,onBack,items,staffRequest}) 
         bookingRequestId:staffRequest || undefined,
         balanceItems:staffRequest ? undefined : items?.map(({id,kind,cents})=>({id,kind,cents})),
       }});
+      const hosted = !error && hostedStripeUrl(data);
+      if (hosted) { window.location.assign(hosted); return; }
       if (error || !data?.clientSecret) {
         let detail=data?.error;
         try {detail ||= (await error?.context?.clone().json())?.error;} catch {}
@@ -6225,7 +6233,8 @@ function PreviewCheckout({
   adminBookingHandoff = null,
 }) {
   const documentsComplete = licenseUploaded && insuranceUploaded;
-  const recovery=bookingRecovery({paid:paymentPaid,contact:contactStepCompleted,identity:identityVerified,
+  const independent=independentPayment(currentRental,livePayment) && !isBookingFlowTestVehicle(vehicle);
+  const recovery=bookingRecovery({independent,paid:paymentPaid,contact:contactStepCompleted,identity:identityVerified,
     documents:documentsComplete,signed:agreementSigned,status:livePayment,linkId});
   const bookingComplete=recovery.next==='complete';
   const completedCount = [contactStepCompleted, identityVerified, documentsComplete, agreementSigned, paymentPaid].filter(Boolean).length;
@@ -6242,7 +6251,7 @@ function PreviewCheckout({
   const adminManagedBooking = Boolean(adminBookingHandoff?.rental_id);
   const returningAdminPath = adminBookingHandoff?.customer_path === 'returning';
 
-  const inlinePayment = Boolean(recovery.requestedAmount || bill.combinedBookingCents) || (publicBooking || adminManagedBooking) && !paymentPartiallyPaid && !isBookingFlowTestVehicle(vehicle) && total > 0;
+  const inlinePayment = Boolean(recovery.requestedAmount || bill.combinedBookingCents) || (publicBooking || adminManagedBooking || independent) && !paymentPartiallyPaid && !isBookingFlowTestVehicle(vehicle) && total > 0;
   const [paymentRequest, setPaymentRequest] = useState(null);
   const openingPayment = useRef(false);
   const [paymentPage, setPaymentPage] = useState(() => window.location.hash === '#secure-payment');
@@ -6278,8 +6287,7 @@ function PreviewCheckout({
       else if (inlinePayment) openPayment();
       else backToReview();
     }
-    else if (paymentPage && !paymentRequest && inlinePayment && documentsComplete && contactStepCompleted &&
-      identityVerified && agreementSigned && !checkoutExpired && !paymentPaid && currentRental?.id) openPayment();
+    else if (paymentPage && !paymentRequest && inlinePayment && recovery.canPay && !checkoutExpired && !paymentPaid && currentRental?.id) openPayment();
   }, [paymentPage, paymentRequest, inlinePayment, documentsComplete, contactStepCompleted, identityVerified,
     agreementSigned, checkoutExpired, paymentPaid, paymentKey, currentRental?.id, recovery.canPay, bill.checking, bill.failed]);
 
@@ -6388,7 +6396,7 @@ function PreviewCheckout({
           <div className="preview-page-heading preview-signed-in-heading">
             <div>
               <p className="eyebrow">Verify & pay</p>
-              <h1>Complete your booking.</h1>
+              <h1>{currentRental?.id ? 'Your reservation' : 'Complete your booking.'}</h1>
               <p>{completedCount} of 5 sections complete{userEmail && ' • Signed in as ' + userEmail}</p>
               {adminManagedBooking ? (
                 <div className="preview-guided-path-banner">
@@ -6495,6 +6503,7 @@ function PreviewCheckout({
           </PreviewCheckoutSection>
 
           <PreviewCheckoutSection sectionKey="payment" number="5" title="Payment" summary={bill.items.length ? 'Total outstanding '+money(bill.outstanding) : paymentPaid ? 'Payment complete' : recovery.requestedAmount ? `Requested payment ${money(amountDue)}` : paymentPartiallyPaid ? `Remaining balance ${money(amountDue)}` : `Due today ${money(total)}`} completed={paymentPaid} open={activeSection === 'payment'} onOpen={() => setActiveSection('payment')}>
+            {recovery.canPay && (!documentsComplete || !agreementSigned) && <p>Payment does not complete pickup requirements. Finish the driver documents and agreement before pickup.</p>}
             <BookingExtras bill={bill}/>
             {RentalTools ? <RentalTools mode="payment"/> : paymentPaid ? <p>Rental payment received.</p>
               : bill.checking || bill.failed ? <p>{bill.failed ? 'Refresh your balance before paying.' : 'Checking your balance…'}</p>
@@ -6545,7 +6554,7 @@ function PreviewCheckout({
               <div className="preview-payment-total"><span>{bill.items.length ? 'This payment' : paymentPartiallyPaid ? 'Remaining rental balance' : 'Total due today'}</span><strong>{money(amountDue)}</strong></div>
             </div>
             {inlinePayment
-              ? <button type="button" className="preview-primary-button preview-pay-button" disabled={paymentSaving || !agreementSigned || checkoutExpired || discountSaving} onClick={openPayment}><CreditCard size={18}/> Continue to payment · {money(amountDue)}</button>
+              ? <button type="button" className="preview-primary-button preview-pay-button" disabled={paymentSaving || !recovery.canPay || checkoutExpired || discountSaving} onClick={openPayment}><CreditCard size={18}/> Continue to payment · {money(amountDue)}</button>
               : <>
             <p className="preview-security-note"><ShieldCheck size={16} /> {isBookingFlowTestVehicle(vehicle) ? 'Internal test checkout records no charge and can never be used for a real vehicle.' : paymentPartiallyPaid ? 'Your previous payment and deposit remain credited. Stripe will collect only this revised-rental balance.' : 'Review the total to complete your booking.'}</p>
             <button className="preview-primary-button preview-pay-button" type="button" onClick={startStripeCheckout} disabled={paymentSaving || !agreementSigned || checkoutExpired}>{paymentSaving ? 'Completing…' : isBookingFlowTestVehicle(vehicle) ? 'Complete no-charge test booking' : paymentPartiallyPaid ? `Pay remaining ${money(amountDue)}` : `Pay ${money(total)} & book trip`} <ChevronRight size={18} /></button>
