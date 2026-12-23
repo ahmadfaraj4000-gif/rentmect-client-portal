@@ -1046,6 +1046,7 @@ function App() {
   const extensionInsuranceRequired = Boolean(openExtensionRequest && !extensionInsuranceUploaded);
   const latestExtensionStatus = [...currentRentalExtensions]
     .sort((a, b) => new Date(b.updated_at || b.created_at || 0) - new Date(a.updated_at || a.created_at || 0))[0];
+  const approvedOnRental = latestExtensionStatus?.status === 'approved';
   const paidSwitchContinuation = extensionRequests.find((request) =>
     request.status === 'activated' &&
     request.request_kind === 'switch_car_continuation' &&
@@ -4063,7 +4064,7 @@ function loadSavedBookingFromWebsite() {
                     {!openExtensionRequest && ['extend', 'exchange'].includes(effectiveTripChangeChoice) && extensionWindow.open && <form className="portal-form extension-request-form" onSubmit={requestExtension}>
                       <div className="original-return-binding">
                         <AlertTriangle size={19}/>
-                        <span>Your current return remains <strong>{formatRentalDate(currentRental.return_date, currentRental.return_time)}</strong> until Rent Me CT approves this request and payment activates it.</span>
+                        <span>Your current return remains <strong>{formatRentalDate(currentRental.return_date, currentRental.return_time)}</strong> until {effectiveTripChangeChoice === 'exchange' ? 'your vehicle switch is approved and paid' : 'Rent Me CT approves your extension'}.</span>
                       </div>
                       <label>Coupon code (optional)<input maxLength={24} disabled={extensionSaving} value={tripCoupon} onChange={(event) => {
                         setTripCoupon(event.target.value.toUpperCase().trim());
@@ -4122,7 +4123,7 @@ function loadSavedBookingFromWebsite() {
                         <small><span>Charges for added dates</span><b>{money(extensionPreview.quote?.extension_total_amount || 0)}</b></small>
                         <small><span>Total due</span><b>{money(extensionPreview.quote?.total_due || 0)}</b></small>
                       </div>
-                      </details><small>No second security deposit is charged for keeping the same car. After submission, a new insurance declaration page is required. Approval creates a payment deadline; the longer return activates only after payment.</small>
+                      </details><small>No second security deposit is charged for keeping the same car. After submission, a new insurance declaration page is required. Approval updates your return immediately and adds the cost to your rental balance.</small>
                     </div>
                   )}
                   {extensionPreview && (extensionMode === 'switch' || !extensionPreview.same_vehicle_available) && (
@@ -4190,7 +4191,7 @@ function loadSavedBookingFromWebsite() {
                       {pendingExtension && <p className="extension-status-detail">
                         Requested return: <strong>{formatRentalDate(pendingExtension.requested_return_date, pendingExtension.requested_return_time)}</strong>
                       </p>}
-                      {pendingExtension && <p className="extension-status-detail"><strong>Your original return is still binding</strong> until this request is approved and paid.</p>}
+                      {pendingExtension && <p className="extension-status-detail"><strong>Your original return is still binding</strong> until this request is approved{pendingExtension.request_kind === 'switch_car_continuation' && ' and paid'}.</p>}
                       {extensionWorkflowStage === 'insurance' && <div className={`extension-insurance-step ${extensionInsuranceDocument?.status || 'missing'}`}>
                         <div>
                           <strong>Insurance for your new dates</strong>
@@ -4215,8 +4216,8 @@ function loadSavedBookingFromWebsite() {
                       {!latestExtensionStatus && <p>Submit your trip request to add coverage for the new dates.</p>}
                     </PreviewCheckoutSection>
                     <PreviewCheckoutSection {...tripPanelProps('payment')} number={3} title="Payment"
-                      summary={approvedUnpaidExtension ? 'Trip change due · '+money(approvedUnpaidExtension.extension_total_amount) : extensionWorkflowStage === 'active' ? 'Payment recorded' : 'Available after approval'}
-                      completed={extensionWorkflowStage === 'active'}>
+                      summary={approvedUnpaidExtension ? 'Trip change due · '+money(approvedUnpaidExtension.extension_total_amount) : approvedOnRental && extensionWorkflowStage === 'active' ? 'Included in rental balance' : extensionWorkflowStage === 'active' ? 'Payment recorded' : 'Available after approval'}
+                      completed={extensionWorkflowStage === 'active' && (!approvedOnRental || Number(currentAccount?.total_balance_due) === 0)}>
                       {approvedUnpaidExtension && <div className="extension-status-card approved_pending_payment"><strong>{extensionStatusTitle(approvedUnpaidExtension)}</strong>
                       {approvedUnpaidExtension && <p className="extension-status-detail">
                         {currentAccount?.total_balance_due != null && <>Previous unpaid balance: <strong>{money(currentAccount.total_balance_due)}</strong>. {tripChangeLabel}: <strong>{money(approvedUnpaidExtension.extension_total_amount)}</strong>. Total due: <strong>{money(Number(currentAccount.total_balance_due) + Number(approvedUnpaidExtension.extension_total_amount))}</strong>. </>}
@@ -4226,6 +4227,8 @@ function loadSavedBookingFromWebsite() {
                         <CreditCard size={18}/> {paymentSaving ? 'Loading payment methods…' : !agreementSigned ? 'Review & sign '+tripChangeLabel.toLowerCase()+' agreement' : 'Review & pay balance'}
                       </button>}
                       </div>}
+                      {approvedOnRental && extensionWorkflowStage === 'active' && !currentRental.merchant_id &&
+                        <button className="primary-btn" type="button" onClick={() => reviewBilling(currentRental.id)}>Review rental balance</button>}
                       {!approvedUnpaidExtension && <p>{extensionWorkflowStage === 'active' ? extensionStatusText(latestExtensionStatus) : 'Once approved, you can pay for the change here.'}</p>}
                     </PreviewCheckoutSection>
                   </section>}
@@ -7694,7 +7697,7 @@ function extensionStatusTitle(request) {
   const kind = request.request_kind === 'switch_car_continuation' ? 'Switch request' : 'Extension request';
 
   if (request.status === 'pending') return `${kind} pending`;
-  if (request.status === 'approved_pending_payment') return `${kind} approved`;
+  if (request.status === 'approved' || request.status === 'approved_pending_payment') return `${kind} approved`;
   if (request.status === 'activated') return `${kind} active`;
   if (request.status === 'rejected') return `${kind} declined`;
   if (request.status === 'cancelled') return `${kind} cancelled`;
@@ -7709,6 +7712,7 @@ function extensionStatusText(request) {
     return `Rent Me CT is reviewing your request through ${requestedReturn}.`;
   }
 
+  if (request.status === 'approved') return `Your extension through ${requestedReturn} was approved. The cost is included in your rental balance.`;
   if (request.status === 'approved_pending_payment') {
     return request.request_kind === 'switch_car_continuation'
       ? `Approved through ${requestedReturn}. Pay from this status card before the deadline to activate the replacement vehicle.`
