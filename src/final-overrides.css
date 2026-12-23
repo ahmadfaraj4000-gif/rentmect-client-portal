@@ -1991,6 +1991,7 @@ summary:focus-visible {
   background: #fff5f5;
 }
 
+.extension-status-card.approved,
 .extension-status-card.activated {
   border-left-color: #1a7d42;
   background: #edf9f1;

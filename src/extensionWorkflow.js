@@ -154,7 +154,7 @@ export function getExtensionWorkflowStage({
     return 'admin_review';
   }
   if (!['extend', 'exchange'].includes(choice)) {
-    if (latestExtension?.status === 'activated') return 'active';
+    if (['activated', 'approved'].includes(latestExtension?.status)) return 'active';
     if (latestExtension && ['rejected', 'cancelled', 'expired'].includes(latestExtension.status)) return 'recovery';
     return 'goal';
   }
