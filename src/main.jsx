@@ -3,7 +3,7 @@ const Services = React.lazy(()=>import('./workspace/Services.jsx'));
 import { RentalTools } from './workspace/entry.js';
 import { fillAddendum } from './workspace/addendum.js';
 import { bookingRecovery, hostedStripeUrl, independentPayment } from './bookingRecovery.js';
-import { isDesktopIdentityDevice, identityPhoneRequest } from './identityPhone.js';
+import { isDesktopIdentityDevice } from './identityPhone.js';
 import { BookingEmail, PhoneAccess, PhoneChoices, PhoneEnrollment } from './PhoneAccess.jsx';
 import { usLoginPhone } from './phoneAccess.js';
 import { BookingCardPayment, bookingBillingEmail, preloadStripe } from './BookingCardPayment.jsx';
@@ -186,9 +186,6 @@ function App() {
   const [bookingCouponResult, setBookingCouponResult] = useState(null);
   const [identitySaving, setIdentitySaving] = useState(false);
   const [desktopIdentity] = useState(() => isDesktopIdentityDevice(navigator, q => window.matchMedia(q)));
-  const [identityByText, setIdentityByText] = useState(false);
-  const [textingIdentity, setTextingIdentity] = useState(false);
-  const [phoneWait, setPhoneWait] = useState(null);
   const [identityNameConfirmationOpen, setIdentityNameConfirmationOpen] = useState(false);
   const [returnSaving, setReturnSaving] = useState(false);
   const [extensionSaving, setExtensionSaving] = useState(false);
@@ -1262,48 +1259,6 @@ function App() {
     }, 15000);
     return () => window.clearInterval(timer);
   }, [identityStatus, identitySaving, checkoutExpired, portalDataReady, checkoutIntent, wizardOpen]);
-  const identityPhoneKey = session?.user?.id && 'rentmect_identity_phone_wait:' + session.user.id;
-  useEffect(() => {
-    if (!desktopIdentity || !identityPhoneKey) { setPhoneWait(null); return; }
-    try {
-      const saved = JSON.parse(sessionStorage.getItem(identityPhoneKey));
-      setPhoneWait(saved?.sentAt > Date.now() - 3600000 ? saved : null);
-    } catch { setPhoneWait(null); }
-  }, [desktopIdentity, identityPhoneKey]);
-
-  useEffect(() => {
-    if (!phoneWait || phoneWait.userId !== session?.user?.id || !identityPhoneKey || !desktopIdentity || !portalDataReady || checkoutExpired) return;
-    let active = true;
-    let checking = false;
-    const userId = session.user.id;
-    async function check() {
-      if (checking || document.hidden) return;
-      checking = true;
-      try {
-        const { data, error } = await supabase.from('profiles')
-          .select('identity_verification_status,identity_verification_error_code')
-          .eq('id', userId).single();
-        if (!active || error || !data) return;
-        setProfile(current => current?.id === userId ? { ...current, ...data } : current);
-        if (data.identity_verification_status === 'verified') {
-          sessionStorage.removeItem(identityPhoneKey);
-          setPhoneWait(null);
-          setPreviewCheckoutSection(current => current === 'identity' ? 'documents' : current);
-          setWizardStep(current => current === 2 ? 3 : current);
-          await loadPortalData(userId, { silent: true });
-        } else if (Date.now() - phoneWait.sentAt > 3600000 || ['canceled','redacted'].includes(data.identity_verification_status)) {
-          sessionStorage.removeItem(identityPhoneKey);
-          setPhoneWait(null);
-        }
-      } catch {
-        // Keep waiting through a transient connection failure.
-      } finally { checking = false; }
-    }
-    void check();
-    const timer = window.setInterval(check, 6000);
-    document.addEventListener('visibilitychange', check);
-    return () => { active = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', check); };
-  }, [phoneWait, identityPhoneKey, desktopIdentity, portalDataReady, checkoutExpired]);
   const returnCountdown = getReturnCountdown(currentRental?.return_date, currentRental?.return_time, now);
   const returnConfirmationSent = Boolean(
     currentRental?.status === 'return_initiated' ||
@@ -3183,27 +3138,14 @@ function loadSavedBookingFromWebsite() {
     }
   }
 
-  function startIdentityVerification(method) {
-    setIdentityByText(desktopIdentity && method === 'text');
+  function startIdentityVerification() {
     setIdentityNameConfirmationOpen(true);
     return Promise.resolve(null);
   }
 
   async function confirmIdentityVerification() {
     setIdentityNameConfirmationOpen(false);
-    if (desktopIdentity && identityByText) {
-      setTextingIdentity(true);
-      try {
-        const state = await callStripeIdentity('create_identity_verification', false);
-        if (!state || state.verified || !state.url) return;
-        const sent = await identityPhoneRequest({ action: 'send' }, session.access_token);
-        const wait = { ...sent, userId: session.user.id, sentAt: Date.now(), initialError: state.errorCode || null };
-        sessionStorage.setItem(identityPhoneKey, JSON.stringify(wait));
-        setPhoneWait(wait);
-      } catch (error) { notify(error.message || 'Could not send the text. Try again or continue on this device.'); }
-      finally { setTextingIdentity(false); }
-      return;
-    }
+    // Stripe handles switching devices, including the desktop QR handoff.
     return callStripeIdentity('create_identity_verification', true);
   }
 
@@ -3818,9 +3760,8 @@ function loadSavedBookingFromWebsite() {
           identityStatus={identityStatus}
           identityErrorCode={identityErrorCode}
           identityVerified={identityVerified}
-          identitySaving={identitySaving || textingIdentity}
+          identitySaving={identitySaving}
           desktopIdentity={desktopIdentity && !currentRental?.merchant_id && phoneVerified && profile?.phone_verification_method !== 'admin_in_person'}
-          phoneWait={phoneWait}
           startIdentityVerification={startIdentityVerification}
           refreshIdentityVerification={refreshIdentityVerification}
           uploadDocument={uploadDocument}
@@ -3865,7 +3806,7 @@ function loadSavedBookingFromWebsite() {
           }}
           adminBookingHandoff={adminBookingHandoff}
         />
-        {identityNameConfirmationOpen && <IdentityNameConfirmationModal byText={identityByText} lastFour={profile?.phone?.slice(-4)}
+        {identityNameConfirmationOpen && <IdentityNameConfirmationModal
           fullName={profile?.full_name}
           birthday={profile?.date_of_birth}
           onCancel={() => setIdentityNameConfirmationOpen(false)}
@@ -4479,7 +4420,7 @@ function loadSavedBookingFromWebsite() {
         )}
       </main>
 
-      {identityNameConfirmationOpen && <IdentityNameConfirmationModal byText={identityByText} lastFour={profile?.phone?.slice(-4)}
+      {identityNameConfirmationOpen && <IdentityNameConfirmationModal
         fullName={profile?.full_name}
         birthday={profile?.date_of_birth}
         onCancel={() => setIdentityNameConfirmationOpen(false)}
@@ -4560,9 +4501,8 @@ function loadSavedBookingFromWebsite() {
           identityStatus={identityStatus}
           identityErrorCode={identityErrorCode}
           identityVerified={identityVerified}
-          identitySaving={identitySaving || textingIdentity}
+          identitySaving={identitySaving}
           desktopIdentity={desktopIdentity && !currentRental?.merchant_id && phoneVerified && profile?.phone_verification_method !== 'admin_in_person'}
-          phoneWait={phoneWait}
           startIdentityVerification={startIdentityVerification}
           refreshIdentityVerification={refreshIdentityVerification}
           uploadDocument={uploadDocument}
@@ -4831,7 +4771,7 @@ function WizardModal({
   identityErrorCode,
   identityVerified,
   identitySaving,
-  desktopIdentity, phoneWait,
+  desktopIdentity,
   startIdentityVerification,
   refreshIdentityVerification,
   uploadDocument,
@@ -5173,7 +5113,7 @@ function WizardModal({
               verified={identityVerified}
               errorCode={identityErrorCode}
               saving={identitySaving}
-              desktopIdentity={desktopIdentity} phoneWait={phoneWait}
+              desktopIdentity={desktopIdentity}
               onStart={startIdentityVerification}
               onRefresh={() => refreshIdentityVerification(true)}
               onEditProfile={(target) => {
@@ -6202,7 +6142,7 @@ function PreviewCheckout({
   identityErrorCode,
   identityVerified,
   identitySaving,
-  desktopIdentity, phoneWait,
+  desktopIdentity,
   startIdentityVerification,
   refreshIdentityVerification,
   uploadDocument,
@@ -6475,7 +6415,7 @@ function PreviewCheckout({
               errorCode={identityErrorCode}
               verified={identityVerified}
               saving={identitySaving}
-              desktopIdentity={desktopIdentity} phoneWait={phoneWait}
+              desktopIdentity={desktopIdentity}
               legalName={identityProfile?.full_name}
               birthday={identityProfile?.date_of_birth}
               onStart={startIdentityVerification}
@@ -7034,7 +6974,7 @@ function IdentityDetailsReview({ legalName, birthday, onEdit, disabled }) {
   </div>;
 }
 
-function IdentityNameConfirmationModal({ byText, lastFour, fullName, birthday, onCancel, onCorrect, onConfirm, onMatch }) {
+function IdentityNameConfirmationModal({ fullName, birthday, onCancel, onCorrect, onConfirm, onMatch }) {
   const dialogRef = useDialogFocus(onCancel);
   const [confirmed, setConfirmed] = useState(false);
   const [continuing, setContinuing] = useState(false);
@@ -7063,22 +7003,20 @@ function IdentityNameConfirmationModal({ byText, lastFour, fullName, birthday, o
         </label>
       </div>
       <footer className="identity-name-confirmation-actions">
-        <button type="button" className="primary-btn" onClick={continueToStripe} disabled={!confirmed || continuing}>{byText ? 'Text verification link to •••• ' + lastFour : continuing ? 'Opening Stripe…' : 'Confirm details & verify ID'}</button>
+        <button type="button" className="primary-btn" onClick={continueToStripe} disabled={!confirmed || continuing}>{continuing ? 'Opening Stripe…' : 'Confirm details & verify ID'}</button>
       </footer>
     </section>
   </div>;
 }
 
-function IdentityVerificationPanel({ desktopIdentity, phoneWait, legalName, birthday, status, verified, errorCode, saving, onStart, onRefresh, onEditProfile }) {
+function IdentityVerificationPanel({ desktopIdentity, legalName, birthday, status, verified, errorCode, saving, onStart, onRefresh, onEditProfile }) {
   const requiresInput = ['unverified', 'requires_input', 'canceled', 'redacted'].includes(status);
-  const waiting = desktopIdentity && phoneWait && !verified && status === 'requires_input' && (!errorCode || errorCode === phoneWait.initialError);
-  const linkExpired = waiting && Date.parse(phoneWait.expiresAt) <= Date.now();
-  const failed = !waiting && ['requires_input', 'canceled', 'redacted'].includes(status);
+  const failed = ['requires_input', 'canceled', 'redacted'].includes(status);
   const configurationRequired = status === 'configuration_required' || errorCode === 'identity_results_access_required';
   const matchResults = identityMatchResults(status, errorCode);
   const resultsUnavailable = errorCode === 'identity_results_access_required';
   const closed = ['canceled', 'redacted'].includes(status);
-  const correction = waiting || configurationRequired || status === 'processing' || verified ? null :
+  const correction = configurationRequired || status === 'processing' || verified ? null :
     identityCorrectionGuidance(errorCode) || (failed ? {
       title: closed ? 'Your identity check was closed' : 'Stripe needs another identity check',
       explanation: closed ? 'This session ended before your identity was approved.' : 'Stripe has not approved this submission or provided a more specific reason.',
@@ -7105,17 +7043,15 @@ function IdentityVerificationPanel({ desktopIdentity, phoneWait, legalName, birt
   return <div className={`identity-verification-panel ${verified ? 'verified' : status}`} role="status" aria-live="polite">
     {failed ? <AlertTriangle size={30} /> : verified ? <CheckCircle2 size={30} /> : <ShieldCheck size={30} />}
     <div>
-      <strong className="identity-status-title">{verified ? 'Identity verified' : linkExpired ? 'Request a fresh link if needed' : waiting ? 'Check your phone' : status === 'processing' ? 'Stripe is checking your submission' : configurationRequired ? 'Rent Me CT needs to check your verification' : correction?.title || 'Verify your government ID and selfie'}</strong>
+      <strong className="identity-status-title">{verified ? 'Identity verified' : status === 'processing' ? 'Stripe is checking your submission' : configurationRequired ? 'Rent Me CT needs to check your verification' : correction?.title || 'Verify your government ID and selfie'}</strong>
       <span>{verified
         ? 'Identity verification is complete for this reservation. Required license and insurance documents must still be on file.'
         : configurationRequired
           ? 'This is a Rent Me CT secure-results configuration issue, not a failed customer verification. Do not upload your ID or selfie again. Your completed Stripe session is saved.'
         : status === 'processing'
           ? 'Keep this page open. We’ll check for a result automatically. You can also refresh the status below.'
-          : linkExpired ? 'If you already submitted your ID, keep this page open for the result. Otherwise request a new link below.'
-          : waiting ? 'We sent a link to the number ending in ' + phoneWait.lastFour + '. Keep this page open while you verify.'
-          : desktopIdentity && !correction ? 'Use your phone camera for the ID and selfie. You can finish booking here.'
           : correction?.explanation || 'You will continue to Stripe’s secure hosted verification. Stripe captures the ID and selfie; do not email these images to us.'}</span>
+      {desktopIdentity && requiresInput && !configurationRequired && <small>To use your phone, continue to Stripe, choose to switch devices and scan the QR code with your phone camera.</small>}
       {matchResults.length > 0 && <div className="identity-match-results" aria-label="Stripe Identity comparison results">
         {matchResults.map((item) => <span className={item.matched ? 'matched' : 'mismatch'} key={item.label}>
           <strong>{item.label}</strong>
@@ -7136,9 +7072,8 @@ function IdentityVerificationPanel({ desktopIdentity, phoneWait, legalName, birt
         <small>Check both details against your ID, including any middle name or initial.</small>
       </>}
       <div className="identity-verification-actions">
-        {requiresInput && !configurationRequired && desktopIdentity && <button type="button" className="primary-btn" onClick={() => onStart('text')} disabled={saving || (waiting && Date.now() - phoneWait.sentAt < 60000)}>{saving ? 'Please wait…' : waiting ? 'Resend verification link' : 'Text me a verification link'}</button>}
-        {requiresInput && !configurationRequired && !desktopIdentity && <button type="button" className="primary-btn" onClick={onStart} disabled={saving}>{saving ? 'Opening Stripe...' : identityActionLabel}</button>}
-        {!verified && (!desktopIdentity || !requiresInput || waiting || configurationRequired) && <button type="button" className="secondary-btn" onClick={onRefresh} disabled={saving}>{saving ? 'Checking...' : 'Refresh status'}</button>}
+        {requiresInput && !configurationRequired && <button type="button" className="primary-btn" onClick={onStart} disabled={saving}>{saving ? 'Opening Stripe...' : identityActionLabel}</button>}
+        {!verified && <button type="button" className="secondary-btn" onClick={onRefresh} disabled={saving}>{saving ? 'Checking...' : 'Refresh status'}</button>}
       </div>
     </div>
   </div>;
