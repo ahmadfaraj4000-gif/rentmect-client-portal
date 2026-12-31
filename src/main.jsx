@@ -5,7 +5,8 @@ import { fillAddendum } from './workspace/addendum.js';
 import { bookingRecovery, hostedStripeUrl, independentPayment } from './bookingRecovery.js';
 import { isDesktopIdentityDevice } from './identityPhone.js';
 import { BookingEmail, PhoneAccess, PhoneChoices, PhoneEnrollment } from './PhoneAccess.jsx';
-import { usLoginPhone } from './phoneAccess.js';
+import AccountEmail from './AccountEmail.jsx';
+import { needsAccountEmail, usLoginPhone } from './phoneAccess.js';
 import { BookingCardPayment, bookingBillingEmail, preloadStripe } from './BookingCardPayment.jsx';
 import { transferRentalDocument } from './documentTransfer.js';
 import { agreementCopy, agreementMarkup, taxRateSuffix } from './agreementCopy.js';
@@ -392,7 +393,7 @@ function App() {
       if (!sameAccount) setPortalDataReady(false);
       loadPortalData(session.user.id, { silent: sameAccount });
     }
-  }, [session?.user?.id, session?.user?.email, session?.user?.phone_confirmed_at, session?.access_token,
+  }, [session?.user?.id, session?.user?.email, session?.user?.email_confirmed_at, session?.user?.phone_confirmed_at, session?.access_token,
     returningFromStripeIdentity, returningFromStripePayment]);
 
   useEffect(() => {
@@ -3659,6 +3660,10 @@ function loadSavedBookingFromWebsite() {
           checkoutExpired={checkoutExpired}
         />
     );
+  }
+
+  if (needsAccountEmail(session.user)) {
+    return <AccountEmail key={session.user.id} user={session.user} logo={logoUrl} signOut={signOut} />;
   }
 
   if (merchantDocumentsRoute) {

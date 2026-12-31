@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {requestPhoneCode, usLoginPhone, verifyPhoneLogin} from './phoneAccess.js';
+import {accountEmailStep, needsAccountEmail, requestPhoneCode, usLoginPhone, verifyPhoneLogin} from './phoneAccess.js';
 
 const phone = '+18605550123';
 const user = { id: 'original', email_confirmed_at: 'today' };
@@ -39,4 +39,44 @@ test('an ordinary phone login requires a successful SMS verification for the req
   }};
   assert.equal((await verifyPhoneLogin(auth,'signin',phone,'123456')).id,user.id);
   await assert.rejects(verifyPhoneLogin(auth,'signin','+18605550124','123456'));
+});
+
+const phoneOnly = {id:'renter', phone, phone_confirmed_at:'today'};
+const email = 'renter@example.com';
+
+test('phone accounts need a confirmed email even on a returning session', () => {
+  assert.equal(needsAccountEmail(null), false);
+  assert.equal(needsAccountEmail(user), false);
+  assert.equal(needsAccountEmail(phoneOnly), true);
+  assert.equal(needsAccountEmail({...phoneOnly, email}), true);
+  assert.equal(needsAccountEmail({...phoneOnly, email, email_confirmed_at:'today'}), false);
+});
+
+test('email verification adds an address to the signed-in phone account', async () => {
+  const calls = [];
+  const auth = {
+    getUser: async () => ({data:{user:phoneOnly}}),
+    updateUser: async args => { calls.push(args); return {data:{user:phoneOnly}}; },
+    verifyOtp: async args => {
+      calls.push(args);
+      return {data:{user:{...phoneOnly, email, email_confirmed_at:'today'}}};
+    },
+  };
+  await accountEmailStep(auth, phoneOnly.id, ' Renter@example.com ');
+  await accountEmailStep(auth, phoneOnly.id, email, '01234567');
+  assert.deepEqual(calls, [{email}, {email, token:'01234567', type:'email_change'}]);
+});
+
+test('changed account, stale destination, invalid code and mismatched confirmations are rejected', async () => {
+  const auth = {getUser: async () => ({data:{user:{...phoneOnly,new_email:email}}})};
+  await assert.rejects(accountEmailStep(auth, 'other', email), /session changed/);
+  await assert.rejects(accountEmailStep(auth, phoneOnly.id, 'other@example.com','11111111'), /address changed/);
+  auth.updateUser = async () => ({error:{code:'email_exists'}});
+  await assert.rejects(accountEmailStep(auth, phoneOnly.id, email), /email sign-in/);
+  auth.verifyOtp = async () => ({error:{code:'otp_expired'}});
+  await assert.rejects(accountEmailStep(auth, phoneOnly.id, email,'11111111'), /8 digits/);
+  for (const patch of [{id:'other'},{email:'other@example.com'},{email_confirmed_at:null}]) {
+    auth.verifyOtp = async () => ({data:{user:{...phoneOnly,email,email_confirmed_at:'today',...patch}}});
+    await assert.rejects(accountEmailStep(auth, phoneOnly.id, email,'11111111'), /confirm this email/);
+  }
 });
